@@ -1,0 +1,11 @@
+const express = require('express');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/examController');
+const r = express.Router();
+r.use(protect);
+r.get('/', c.list);
+r.post('/', allow('admin', 'teacher'), c.create);
+r.post('/:id/start', c.start);
+r.post('/:id/submit', c.submit);
+r.delete('/:id', allow('admin', 'teacher'), require('../lib/audit').audit('content', "Imtihon o'chirildi", { noTarget: true }), c.remove);
+module.exports = r;

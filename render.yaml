@@ -1,0 +1,38 @@
+# Render Blueprint: BITTA backend xizmati (eski/ortiqcha xizmatlarni o'chiring).
+# Maxfiy qiymatlar (MONGO_URI, JWT_SECRET, GEMINI_API_KEY) bu faylga YOZILMAYDI — Render panelida kiritiladi.
+services:
+  - type: web
+    name: enzo-backend
+    runtime: node
+    plan: starter
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: MONGO_URI
+        sync: false
+      - key: SETUP_CODE
+        sync: false # birinchi rahbar hisobini yaratish kodi (kamida 8 belgi); rahbar yaratilgach ishlatilmaydi
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_TEACHER_IDS
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: UPLOAD_DIR
+        value: /var/data/uploads
+    disk:
+      name: enzo-data
+      mountPath: /var/data
+      sizeGB: 1

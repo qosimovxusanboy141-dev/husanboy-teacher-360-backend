@@ -1,0 +1,11 @@
+const express = require('express');
+const { protect, adminOnly } = require('../middleware/auth');
+const c = require('../controllers/analyticsController');
+const r = express.Router();
+r.use(protect, adminOnly);
+r.get('/kpi', c.kpi);
+r.get('/risk', c.risk);
+r.get('/parents', c.parents);
+r.get('/export', c.exportXlsx);
+r.get('/audit', c.auditList);
+module.exports = r;

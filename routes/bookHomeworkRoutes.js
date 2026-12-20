@@ -1,0 +1,10 @@
+const express = require('express');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/bookHomeworkController');
+const r = express.Router();
+r.use(protect);
+r.get('/', c.list);
+r.post('/', allow('admin', 'teacher'), c.create);
+r.post('/:id/submit', c.submit);
+r.delete('/:id', allow('admin', 'teacher'), require('../lib/audit').audit('content', "Kitob vazifasi o'chirildi", { noTarget: true }), c.remove);
+module.exports = r;

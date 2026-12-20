@@ -1,0 +1,11 @@
+const express = require('express');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/journalController');
+const r = express.Router();
+r.use(protect, allow('admin', 'teacher'));
+r.get('/', c.view);
+r.put('/mark', c.mark);
+r.put('/note', c.note);
+r.post('/book', c.book);
+r.get('/log', allow('admin'), c.history);
+module.exports = r;

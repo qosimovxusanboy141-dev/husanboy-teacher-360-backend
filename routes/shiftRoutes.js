@@ -1,0 +1,13 @@
+const express = require('express');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/shiftController');
+const r = express.Router();
+r.use(protect);
+r.get('/today', allow('teacher'), c.today);
+r.post('/:group/arrive', allow('teacher'), c.act('arrive'));
+r.post('/:group/start', allow('teacher'), c.act('start'));
+r.post('/:group/end', allow('teacher'), c.act('end'));
+r.get('/', allow('admin', 'administrator'), c.day);
+r.get('/month', allow('admin', 'administrator'), c.month);
+r.get('/month.xlsx', allow('admin', 'administrator'), c.monthXlsx);
+module.exports = r;

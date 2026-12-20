@@ -1,0 +1,10 @@
+const express = require('express');
+const { protect, allow } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
+const c = require('../controllers/substitutionController');
+const r = express.Router();
+r.use(protect);
+r.get('/', allow('admin', 'administrator', 'teacher'), c.list);
+r.post('/', allow('admin', 'administrator'), audit('teacher', "O'rinbosar tayinlandi", { noTarget: true, note: (q) => `${q.body.group}: ${q.body.from}–${q.body.to} · ${q.body.reason || ''}` }), c.create);
+r.delete('/:id', allow('admin', 'administrator'), audit('teacher', "O'rinbosarlik bekor qilindi", { noTarget: true }), c.cancel);
+module.exports = r;

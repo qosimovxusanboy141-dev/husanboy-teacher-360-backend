@@ -1,0 +1,18 @@
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/announcementController');
+const r = express.Router();
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => String(req.user?._id || req.ip), validate: false, message: { message: "Juda tez-tez. Birozdan keyin urinib ko'ring." } });
+r.use(protect);
+r.get('/feed', allow('student', 'parent'), c.feed);
+r.post('/:id/view', allow('student', 'parent'), c.view);
+r.post('/:id/rsvp', allow('student', 'parent'), writeLimiter, c.rsvp);
+r.get('/manage', allow('admin', 'teacher'), c.manage);
+r.post('/', allow('admin', 'teacher'), writeLimiter, c.create);
+r.patch('/:id', allow('admin', 'teacher'), writeLimiter, c.update);
+r.post('/:id/stop', allow('admin', 'teacher'), c.stop);
+r.delete('/:id', allow('admin', 'teacher'), require('../lib/audit').audit('content', "E'lon o'chirildi", { noTarget: true }), c.remove);
+r.post('/:id/approve', allow('admin'), require('../lib/audit').audit('content', "E'lon tasdiqlandi", { noTarget: true }), c.approve);
+r.post('/:id/reject', allow('admin'), require('../lib/audit').audit('content', "E'lon rad etildi", { noTarget: true }), c.reject);
+module.exports = r;

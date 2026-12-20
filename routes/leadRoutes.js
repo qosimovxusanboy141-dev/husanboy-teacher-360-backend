@@ -1,0 +1,12 @@
+const express = require('express');
+const { protect, allow } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
+const c = require('../controllers/leadController');
+const r = express.Router();
+r.use(protect, allow('admin', 'administrator'));
+r.get('/', c.list);
+r.get('/funnel', c.funnel);
+r.post('/', audit('student', 'Yangi ariza', { noTarget: true, note: (q) => q.body.name }), c.create);
+r.patch('/:id', c.update);
+r.post('/:id/enroll', audit('student', "Arizadan o'quvchi yozildi", { noTarget: true, note: (q) => q.body.group }), c.enroll);
+module.exports = r;

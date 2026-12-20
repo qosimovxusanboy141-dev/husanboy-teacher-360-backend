@@ -1,0 +1,14 @@
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/broadcastController');
+const r = express.Router();
+const sendLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { message: "Juda ko'p xabar. Bir daqiqadan so'ng urinib ko'ring." } });
+r.use(protect);
+r.get('/inbox', c.inbox);
+r.post('/:id/read', c.markRead);
+r.get('/:id/voice', c.voice);
+r.get('/sent', allow('admin', 'teacher'), c.sent);
+r.post('/', allow('admin', 'teacher'), sendLimiter, express.json({ limit: '1.3mb' }), c.send);
+r.delete('/:id', allow('admin', 'teacher'), require('../lib/audit').audit('content', "Xabar o'chirildi", { noTarget: true }), c.remove);
+module.exports = r;
