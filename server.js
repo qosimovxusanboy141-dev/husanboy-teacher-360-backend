@@ -32,6 +32,7 @@ if (!ALLOWED.length && process.env.NODE_ENV === 'production') console.warn("DIQQ
 app.use(cors(ALLOWED.length ? { origin: (origin, cb) => cb(null, !origin || APP_ORIGINS.includes(origin) || ALLOWED.includes(origin)) } : {}));
 // Talaffuz audiosi base64 (~2 MB gacha) — faqat shu marshrut katta tanani qabul qiladi
 app.use('/api/student/pronunciation', express.json({ limit: '3mb' }));
+app.use('/api/tasks', express.json({ limit: '3mb' }));
 app.use(express.json({ limit: '2mb' }));
 
 // Parol tanlab urinishdan himoya: bir IP dan 15 daqiqada 30 ta MUVAFFAQIYATSIZ urinish.
@@ -82,6 +83,10 @@ app.use('/api/shifts', require('./routes/shiftRoutes'));
 app.use('/api/subs', require('./routes/substitutionRoutes'));
 app.use('/api/leads', require('./routes/leadRoutes'));
 app.use('/api/push', require('./routes/pushRoutes'));
+app.use('/api/honors', require('./routes/honorRoutes'));
+app.use('/api/feed', require('./routes/feedRoutes'));
+app.use('/api/live', require('./routes/liveRoutes'));
+app.use('/api/tasks', require('./routes/taskRoutes'));
 app.get('/api/passport/:id', require('./middleware/auth').protect, require('./controllers/passportController').passport);
 
 app.get('/', (req, res) => res.json({ status: 'ok', message: 'Kids English Backend ishlayapti' }));
@@ -111,6 +116,8 @@ if (require.main === module) {
     // Ogohlantirish qoidalari (risk, to'lov, jurnal) — har 15 daqiqada (uxlasa: tashqi cron yoki birinchi so'rovda)
     setInterval(() => require('./lib/eventRules').runRules().catch((e) => console.error('qoidalar:', e.message)), 15 * 60 * 1000).unref();
     setInterval(() => require('./lib/reports').runReports().catch((e) => console.error('hisobotlar:', e.message)), 10 * 60 * 1000).unref();
+    setInterval(() => require('./controllers/liveController').liveTick().catch((e) => console.error('onlayn:', e.message)), 5 * 60 * 1000).unref();
+    setInterval(() => require('./controllers/taskController').taskTick().catch((e) => console.error('vazifalar:', e.message)), 10 * 60 * 1000).unref();
     if (process.env.TELEGRAM_BOT_TOKEN) {
       const bot = require('./routes/telegramRoutes').buildBot();
       setInterval(() => bot.runCheck().catch((e) => console.error('telegram taymer:', e.message)), 10 * 60 * 1000).unref();

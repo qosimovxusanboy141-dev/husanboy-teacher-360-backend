@@ -13,6 +13,7 @@ before(async () => {
   tch = (await t.call('POST', '/api/auth/login', { body: { phone: '907776655', password: 'pass12345' } })).data.token;
   const code = (await t.call('POST', `/api/staff/students/${s1.user.id}/parent-code`, { token: admin })).data.code;
   par = (await t.call('POST', '/api/auth/parent-register', { body: { phone: '93 555 44 33', code, password: 'ota123456' } })).data.token;
+  await t.call('PATCH', '/api/schedule/week', { token: admin, body: { group: '1-guruh', lesson_days: [1, 2, 3, 4, 5, 6, 7] } }); // test har qanday kunda (yakshanba ham) dars kuni bo'lsin
   await t.call('PUT', '/api/journal/mark', { token: tch, body: { student_id: s1.user.id, date: today, status: 'late', late_min: 10 } });
   await t.call('POST', '/api/journal/book', { token: tch, body: { group: '1-guruh', level: 'A1', unit: 1, day: 1, rows: [{ student_id: s1.user.id, items: [{ ex: 'g', title: 'Grammatika: am/are', total: 10, correct: 8 }] }] } });
 });
@@ -34,5 +35,5 @@ test("hisobotlar: ota-ona kunlik/haftalik/oylik, ustoz va rahbar; bir kunda bir 
   const again = await R.runReports({ now: { date: today, hour: 22, minute: 0 }, only: ['pd', 'td', 'cd'] });
   assert.deepEqual(again, {});
   // vaqt kelmagan bo'lsa ishlamaydi
-  const later = await R.runReports({ now: { date: D.addDays(today, 1), hour: 9, minute: 0 } }); delete later.mc; assert.deepEqual(later, {});
+  const later = await R.runReports({ now: { date: D.addDays(today, 1), hour: 9, minute: 0 } }); delete later.mc; delete later.rk; assert.deepEqual(later, {}); // mc (oy yopish) va rk (dushanba xavf ro'yxati) sanaga bog'liq
 });

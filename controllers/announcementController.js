@@ -30,7 +30,7 @@ function validate(b, { partial = false } = {}) {
   const out = {};
   const has = (k) => b[k] !== undefined;
   if (!partial || has('title')) { const t = String(b.title || '').trim(); if (!t || t.length > 60) return { err: 'Sarlavha 1–60 belgi bo\'lsin' }; out.title = t; }
-  if (!partial || has('body')) { const t = String(b.body || '').trim(); if (t.length > 500) return { err: 'Matn 500 belgidan oshmasin' }; out.body = t; }
+  if (!partial || has('body')) { const t = String(b.body || '').trim(); if (t.length > 1500) return { err: 'Matn 1500 belgidan oshmasin' }; out.body = t; }
   if (!partial || has('kind')) { const k = b.kind || 'news'; if (!KINDS.includes(k)) return { err: "E'lon turi noto'g'ri" }; out.kind = k; }
   if (!partial || has('audience')) { const a = b.audience || 'both'; if (!AUD.includes(a)) return { err: "Kimga noto'g'ri" }; out.audience = a; }
   if (!partial || has('image')) { const im = String(b.image || ''); if (im && (im.length > 350000 || !IMG_RE.test(im))) return { err: 'Rasm juda katta yoki formati noto\'g\'ri' }; out.image = im; }
@@ -153,6 +153,24 @@ async function visibleQuery(user) {
   };
 }
 
+/** Yangiliklar: e'lon qilingan barcha xabarlar arxivi (90 kun), muhrlanganlari tepada. Hamma rollar uchun. */
+const news = wrap(async (req, res) => {
+  const now = new Date(), u = req.user;
+  let q;
+  if (u.role === 'student' || u.role === 'parent') { q = await visibleQuery(u); delete q.ends_at; }
+  else {
+    q = { $and: [{ $or: [{ status: 'approved' }, { status: 'pending', auto_at: { $lte: now } }] }] };
+    if (u.role === 'teacher') q.$and.push({ $or: [{ groups: { $size: 0 } }, { groups: { $in: (u.teacher_groups || []).map(String) } }] });
+  }
+  q.starts_at = { $lte: now, $gte: new Date(now.getTime() - MAX_DAYS * 864e5) };
+  const before = req.query.before && !Number.isNaN(Date.parse(req.query.before)) ? new Date(req.query.before) : null;
+  const pinned = before ? [] : await Announcement.find({ ...q, pinned: true, ends_at: { $gte: now } }).sort({ starts_at: -1 }).limit(5).lean();
+  const rest = await Announcement.find({ ...q, _id: { $nin: pinned.map((a) => a._id) }, ...(before ? { starts_at: { $lt: before, $gte: q.starts_at.$gte } } : {}) }).sort({ starts_at: -1 }).limit(20).lean();
+  const me = String(u._id);
+  const out = (a, pin) => ({ id: String(a._id), title: a.title, body: a.body, kind: a.kind, image: a.image, starts_at: a.starts_at, ends_at: a.ends_at, link: a.link, link_label: a.link_label, pinned: pin, author_name: a.author_name, author_role: a.author_role, seen: (a.views || []).some((x) => String(x) === me) });
+  res.status(200).json({ items: [...pinned.map((a) => out(a, true)), ...rest.map((a) => out(a, false))], more: rest.length >= 20 ? rest[rest.length - 1].starts_at : null });
+});
+
 const feed = wrap(async (req, res) => {
   const q = await visibleQuery(req.user);
   if (!q) return res.status(403).json({ message: "Bu bo'lim o'quvchi va ota-ona uchun" });
@@ -186,4 +204,4 @@ const rsvp = wrap(async (req, res) => {
   res.status(200).json({ going: (n.going || []).length, i_going: going });
 });
 
-module.exports = { create, update, approve: decide('approved'), reject: decide('rejected'), stop, remove, manage, feed, view, rsvp, effective };
+module.exports = { news, create, update, approve: decide('approved'), reject: decide('rejected'), stop, remove, manage, feed, view, rsvp, effective };

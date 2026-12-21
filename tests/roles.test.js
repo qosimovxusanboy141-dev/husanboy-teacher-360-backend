@@ -59,7 +59,7 @@ test('ustoz: o\'z guruhi davomati va uy vazifasi; boshqa guruhga ruxsat yo\'q; o
   const tch2 = await t.call('POST', '/api/staff/teachers', { token: admin, body: { full_name: 'Dilnoza Ustoz', password: 'pass12345', groups: ['1-guruh'] } });
   assert.equal(tch2.status, 201);
   const tk = (await t.call('POST', '/api/auth/login', { body: { full_name: 'Dilnoza Ustoz', password: 'pass12345' } })).data.token;
-  const date = new Date().toISOString().slice(0, 10);
+  const date = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10); // Toshkent kuni
   assert.equal((await t.call('PUT', '/api/class/attendance', { token: tk, body: { student_id: s1.user.id, date, status: 'present' } })).status, 200);
   assert.equal((await t.call('PUT', '/api/class/attendance', { token: tk, body: { student_id: s2.user.id, date, status: 'present' } })).status, 403);
   const bulk = await t.call('POST', '/api/class/attendance/bulk', { token: tk, body: { marks: [{ student_id: s1.user.id, date, status: 'late' }, { student_id: s2.user.id, date, status: 'late' }] } });

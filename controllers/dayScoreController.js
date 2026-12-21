@@ -5,12 +5,28 @@
  * O'rin: ball kamayishi bo'yicha, teng bo'lsa kam vaqt sarflagan yuqorida. Kun tugagach (Toshkent 23:59) final = true.
  */
 const DayScore = require('../models/DayScore');
+const VocabScore = require('../models/VocabScore');
 const { emit } = require('../lib/events');
 const { TOTAL_DAYS } = require('../lib/course450');
 
 const TZ = 5 * 3600000;
 const todayKey = (now = Date.now()) => new Date(now + TZ).toISOString().slice(0, 10);
 const int = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+
+/** Lug'at testi natijasi: POST /api/student/vocab-score { day, pct, words } */
+const postVocab = async (req, res) => {
+  try {
+    const b = req.body || {};
+    const day = int(b.day, 1, TOTAL_DAYS), pct = int(b.pct, 0, 100), words = b.words == null ? 0 : (int(b.words, 0, 500) || 0);
+    if (day == null || pct == null) return res.status(400).json({ message: "Ma'lumot noto'g'ri" });
+    const date = todayKey();
+    await VocabScore.updateOne({ user: req.user._id, day }, { $setOnInsert: { date, pct, words, group_name: req.user.group_name || null } }, { upsert: true });
+    res.status(200).json({ ok: true, date });
+  } catch (e) {
+    if (e.code === 11000) return res.status(200).json({ ok: true });
+    console.error('postVocab xatosi:', e); res.status(500).json({ message: 'Server xatosi' });
+  }
+};
 
 const postScore = async (req, res) => {
   try {
@@ -26,7 +42,11 @@ const postScore = async (req, res) => {
       { $setOnInsert: { score, acc, sec, on_time: b.on_time !== false, group_name: req.user.group_name || null } },
       { upsert: true }
     );
-    if (r.upsertedCount) await emit({ type: 'lesson_done', actor: req.user, student: req.user, notify: ['parents', 'teachers'], title: `${req.user.full_name}: ${day}-kun darsini bajardi — ${score} ball`, body: (b.on_time === false ? 'Vaqtidan kech' : 'Vaqtida') + (sec ? ` · ${Math.round(sec / 60)} daqiqa` : ''), severity: score < 50 ? 'warn' : 'info', data: { day, score, on_time: b.on_time !== false } });
+    // telefon lug'at natijasini kun natijasi bilan ham yuboradi (oflayn yo'qolmasin)
+    const vp = b.vocab == null ? null : int(b.vocab, 0, 100);
+    if (vp != null) await VocabScore.updateOne({ user: req.user._id, day }, { $setOnInsert: { date, pct: vp, words: int(b.vocab_n, 0, 500) || 0, group_name: req.user.group_name || null } }, { upsert: true }).catch(() => {});
+    const vs = r.upsertedCount ? await VocabScore.findOne({ user: req.user._id, day }).select('pct words').lean() : null;
+    if (r.upsertedCount) await emit({ type: 'lesson_done', actor: req.user, student: req.user, notify: ['parents', 'teachers'], title: `${req.user.full_name}: ${day}-kun darsini bajardi — ${score} ball`, body: (vs ? `Lug'at testi: ${vs.pct}%${vs.words ? ` (${vs.words} so'z)` : ''} · ` : '') + (b.on_time === false ? 'Vaqtidan kech' : 'Vaqtida') + (sec ? ` · ${Math.round(sec / 60)} daqiqa` : ''), severity: score < 50 ? 'warn' : 'info', data: { day, score, on_time: b.on_time !== false } });
     res.status(200).json({ ok: true, date });
   } catch (e) {
     if (e.code === 11000) return res.status(200).json({ ok: true });
@@ -91,4 +111,4 @@ const standings = async (req, res) => {
   } catch (e) { console.error('standings xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); }
 };
 
-module.exports = { postScore, getRank, rankFor, todayKey, standings, weekWindow };
+module.exports = { postScore, postVocab, getRank, rankFor, todayKey, standings, weekWindow };

@@ -1,0 +1,14 @@
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/honorController');
+const r = express.Router();
+const lim = rateLimit({ windowMs: 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => String(req.user?._id || req.ip), validate: false, message: { message: "Juda tez-tez. Birozdan keyin urinib ko'ring." } });
+r.use(protect);
+r.get('/today', c.today);
+r.get('/user/:id', c.ofUser);
+r.post('/teacher-choice', allow('teacher', 'admin'), lim, c.teacherChoice);
+r.post('/:id/revoke', allow('admin'), c.revoke);
+r.get('/share/:id', allow('parent'), c.shareSetting);
+r.post('/share/:id', allow('parent'), lim, c.shareSetting);
+module.exports = r;

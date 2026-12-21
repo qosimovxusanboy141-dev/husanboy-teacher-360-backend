@@ -42,11 +42,13 @@ test("jurnal: 2 haftalik sanalar, kechikish daqiqasi, sana qoidalari, izoh va ta
 });
 
 test("sababli: ota-ona tasdiqlaydi yoki rad etadi (rad etilsa — sababsiz)", async () => {
-  await mark(tch, { student_id: s1.user.id, date: day(-1), status: 'excused', reason: 'Shifokorda' });
+  // yakshanba dars kuni emas — oxirgi dars kunini olamiz
+  let prevLesson = day(-1); for (let n = 1; n < 7; n++) { const d = day(-n); if (new Date(`${d}T00:00:00Z`).getUTCDay() !== 0) { prevLesson = d; break; } }
+  await mark(tch, { student_id: s1.user.id, date: prevLesson, status: 'excused', reason: 'Shifokorda' });
   let ex = (await t.call('GET', '/api/parent/excuses', { token: par })).data.excuses;
   assert.equal(ex.length, 1); assert.equal(ex[0].reason, 'Shifokorda');
   assert.equal((await t.call('POST', `/api/parent/excuses/${ex[0].id}`, { token: par, body: { confirm: false } })).data.state, 'denied');
-  const m = (await t.call('GET', '/api/journal', { token: tch })).data.marks.find((x) => x.date === day(-1));
+  const m = (await t.call('GET', '/api/journal', { token: tch })).data.marks.find((x) => x.date === prevLesson);
   assert.equal(m.status, 'absent'); assert.equal(m.parent_state, 'denied');
   assert.ok((await t.call('GET', '/api/events', { token: tch })).data.events.some((e) => e.type === 'excuse' && e.severity === 'critical'));
   // kelajakka oldindan sababli + tasdiq

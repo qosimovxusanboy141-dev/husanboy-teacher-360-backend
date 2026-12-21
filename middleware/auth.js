@@ -1,6 +1,36 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
+// Tezkor burst-kesh (production): bir ekran ochilganda keladigan 8-12 ta parallel GET so'rovda
+// bazaga 12 marta emas, 1 marta boradi; har qanday o'zgartiruvchi (POST/PUT/PATCH/DELETE) so'rovda tozalanadi.
+const USER_TTL_MS = 8000;
+const userCache = new Map(); // id -> { doc, exp, inflight }
+function clearUserCache() { userCache.clear(); }
+
+async function loadAuthUser(id, method) {
+  if (process.env.NODE_ENV !== 'production') return User.findById(id);
+  const key = String(id);
+  if (method !== 'GET') {
+    clearUserCache();
+    return User.findById(id);
+  }
+  const now = Date.now();
+  const hit = userCache.get(key);
+  if (hit && hit.doc && hit.exp > now) return hit.doc;
+  if (hit && hit.inflight) return hit.inflight;
+  const inflight = User.findById(id).then((doc) => {
+    if (doc) {
+      if (userCache.size > 500) userCache.clear();
+      userCache.set(key, { doc, exp: Date.now() + USER_TTL_MS, inflight: null });
+    } else {
+      userCache.delete(key);
+    }
+    return doc;
+  }).catch((err) => { userCache.delete(key); throw err; });
+  userCache.set(key, { doc: null, exp: 0, inflight });
+  return inflight;
+}
+
 /**
  * 'protect' — so'rov headerida Bearer token borligini va u to'g'riligini tekshiradi.
  * To'g'ri bo'lsa req.user ga to'liq foydalanuvchi hujjatini yozadi.
@@ -16,7 +46,7 @@ const protect = async (req, res, next) => {
     const token = authHeader.split(' ')[1];
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    const user = await User.findById(decoded.id);
+    const user = await loadAuthUser(decoded.id, req.method);
     if (!user) {
       return res.status(401).json({ message: 'Foydalanuvchi topilmadi' });
     }

@@ -6,6 +6,7 @@ const r = express.Router();
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => String(req.user?._id || req.ip), validate: false, message: { message: "Juda tez-tez. Birozdan keyin urinib ko'ring." } });
 r.use(protect);
 r.get('/feed', allow('student', 'parent'), c.feed);
+r.get('/news', allow('student', 'parent', 'teacher', 'admin'), c.news);
 r.post('/:id/view', allow('student', 'parent'), c.view);
 r.post('/:id/rsvp', allow('student', 'parent'), writeLimiter, c.rsvp);
 r.get('/manage', allow('admin', 'teacher'), c.manage);

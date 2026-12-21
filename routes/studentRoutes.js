@@ -36,6 +36,7 @@ router.get('/course', protect, checkSubscription, cc.getCourse);
 router.put('/course', protect, checkSubscription, cc.putCourse);
 const dsc = require('../controllers/dayScoreController');
 router.post('/day-score', protect, checkSubscription, dsc.postScore);
+router.post('/vocab-score', protect, checkSubscription, dsc.postVocab);
 router.get('/day-rank', protect, checkSubscription, dsc.getRank);
 router.get('/standings', protect, dsc.standings);
 const tc = require('../controllers/testController');

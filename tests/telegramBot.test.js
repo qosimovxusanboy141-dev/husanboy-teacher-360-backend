@@ -100,7 +100,7 @@ test('runCheck: dam kuni/dars yo\'q kunida ogohlantirish yo\'q', async () => {
   const B = kid(mkId('b'), 'Dilnoza Karimova', { parent_chats: ['200'] });
   const w = world({ students: [B], groups: [{ name: 'B1-2', deadline_hour: 8, off_dates: [today] }] });
   const r = await createBot(w.deps).runCheck();
-  assert.equal(r.missed, 0); assert.equal(w.sent.length, 0);
+  assert.equal(r.missed, 0); assert.equal(w.sent.length, r.weekly); // yakshanba kuni faqat haftalik hisobot borishi mumkin
 });
 test('Telegram yuborolmasa kalit o\'chadi va keyingi safar qayta uriniladi', async () => {
   if (D.tashkentNow().hour < 8) return;

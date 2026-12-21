@@ -1,0 +1,14 @@
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/feedController');
+const r = express.Router();
+const lim = rateLimit({ windowMs: 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => String(req.user?._id || req.ip), validate: false, message: { message: "Juda tez-tez. Birozdan keyin urinib ko'ring." } });
+r.use(protect);
+r.get('/', allow('student', 'parent', 'teacher', 'admin'), c.list);
+r.get('/candidates', allow('student'), c.mineCandidates);
+r.post('/share', allow('student'), lim, c.share);
+r.post('/:id/react', allow('student', 'parent', 'teacher', 'admin'), lim, c.react);
+r.post('/:id/hide', allow('admin'), c.hide);
+r.delete('/:id', allow('student'), c.remove);
+module.exports = r;

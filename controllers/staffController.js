@@ -31,11 +31,14 @@ async function summaries(students) {
   const ids = students.map((s) => s._id);
   const since = new Date(Date.now() + TZ - 30 * 864e5).toISOString().slice(0, 10);
   const yday = new Date(Date.now() + TZ - 864e5).toISOString().slice(0, 10);
-  const [scores, states, att] = await Promise.all([
+  const [scores, states, att, voc] = await Promise.all([
     DayScore.find({ user: { $in: ids }, date: today() }).select('user score').lean(),
     CourseState.find({ user: { $in: ids } }).select('user last_study_date state.st').lean(),
     Attendance.find({ user: { $in: ids }, date: { $gte: since } }).select('user date status').lean(),
+    require('../models/VocabScore').find({ user: { $in: ids }, date: { $gte: since } }).select('user date pct words').lean(),
   ]);
+  const vToday = new Map(), v30 = new Map();
+  for (const v of voc) { const k = String(v.user); if (v.date === today()) vToday.set(k, Math.max(vToday.get(k) ?? 0, v.pct)); const o = v30.get(k) || { n: 0, sum: 0 }; o.n++; o.sum += v.pct; v30.set(k, o); }
   const sc = new Map(scores.map((x) => [String(x.user), x.score]));
   const last = new Map(states.map((x) => [String(x.user), x.last_study_date]));
   // Ketma-ket kunlar: kurs holatidagi seriya (bugun yoki kecha o'qigan bo'lsa davom etadi)
@@ -48,9 +51,11 @@ async function summaries(students) {
     attBy.set(k, o);
   }
   return students.map((s) => ({
-    id: s._id, uid: s.uid || null, full_name: s.full_name, group_name: s.group_name, level: s.level,
+    id: s._id, uid: s.uid || null, full_name: s.full_name, group_name: s.group_name, level: s.level, program: s.program === 'kids' ? 'kids' : 'main',
     course_day: s.course_day || s.current_day || 1, days_done: s.course_days_done || 0, points: s.course_points || 0,
-    today_score: sc.has(String(s._id)) ? sc.get(String(s._id)) : null, last_study_date: last.get(String(s._id)) || '',
+    today_score: sc.has(String(s._id)) ? sc.get(String(s._id)) : null,
+    today_vocab: vToday.has(String(s._id)) ? vToday.get(String(s._id)) : null,
+    vocab_avg30: v30.has(String(s._id)) ? Math.round(v30.get(String(s._id)).sum / v30.get(String(s._id)).n) : null, last_study_date: last.get(String(s._id)) || '',
     app_open: subscriptionInfo(s).state !== 'blocked',
     streak: streak.get(String(s._id)) || 0,
     attendance: attBy.get(String(s._id)) || { present: 0, total: 0, today: null },

@@ -10,7 +10,7 @@ const schema = new mongoose.Schema(
     author_role: { type: String, enum: ['admin', 'teacher'], required: true },
     author_name: { type: String, default: '' },
     title: { type: String, required: true, trim: true, maxlength: 60 },
-    body: { type: String, default: '', trim: true, maxlength: 500 },
+    body: { type: String, default: '', trim: true, maxlength: 1500 },
     kind: { type: String, enum: ['event', 'exam', 'holiday', 'important', 'news'], default: 'news' },
     image: { type: String, default: '' }, // kichik data:image/... (telefonda siqilgan)
     audience: { type: String, enum: ['students', 'parents', 'both'], default: 'both' },

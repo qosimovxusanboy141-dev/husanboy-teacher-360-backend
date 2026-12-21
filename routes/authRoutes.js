@@ -16,6 +16,7 @@ const pinLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: 
 router.get('/setup-status', S.setupStatus);
 router.post('/setup', setupLimiter, S.setup);
 router.get('/me', protect, S.me);
+router.post('/profile', protect, require('../lib/audit').audit('account', "Ism o'zgartirildi", { self: true, note: (r) => r.body.full_name }), S.profile);
 router.post('/pin/set', protect, pinLimiter, S.pinSet);
 router.post('/pin/verify', protect, pinLimiter, S.pinVerify);
 router.post('/qr/create', qrCreate);

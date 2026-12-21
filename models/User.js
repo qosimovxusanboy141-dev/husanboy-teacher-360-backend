@@ -43,6 +43,8 @@ const userSchema = new mongoose.Schema(
     status: { type: String, enum: ['active', 'blocked'], default: 'active' },
     push_tokens: { type: [String], default: undefined, select: false },
     last_seen: { type: Date, default: null },
+    share_off: { type: Boolean, default: false },
+    cam_ok: { type: Boolean, default: false }, // Kids: ota-ona onlayn darsda kamera yoqishga ruxsat bergan // ota-ona o'chirsa: unvon va lentada ko'rinmaydi
     // Rahbar/administrator uchun qo'shimcha 4–6 xonali PIN (bcrypt). 5 marta xato — 15 daqiqa blok.
     pin_hash: { type: String, default: null },
     pin_fail: { type: Number, default: 0 },

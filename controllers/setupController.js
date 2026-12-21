@@ -69,4 +69,14 @@ const pinVerify = wrap(async (req, res) => {
   res.status(200).json({ token: token(u._id, { pin: true }), user: publicUser(u) });
 });
 
-module.exports = { setupStatus, setup, me, pinSet, pinVerify };
+/** POST /api/auth/profile { full_name } — xodim (rahbar, administrator, ustoz) o'z ismini o'zgartiradi */
+const profile = wrap(async (req, res) => {
+  if (!['admin', 'administrator', 'teacher'].includes(req.user.role)) return res.status(403).json({ message: "Ismni rahbar o'zgartiradi" });
+  const full_name = String((req.body || {}).full_name || '').trim().replace(/\s+/g, ' ');
+  if (full_name.length < 3 || full_name.length > 60) return res.status(400).json({ message: "Ism 3–60 harf bo'lsin" });
+  req.user.full_name = full_name;
+  await req.user.save();
+  res.status(200).json({ ok: true, full_name: req.user.full_name });
+});
+
+module.exports = { profile, setupStatus, setup, me, pinSet, pinVerify };
