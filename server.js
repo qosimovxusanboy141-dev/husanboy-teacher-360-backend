@@ -82,6 +82,7 @@ app.use('/api/billing', require('./routes/billingRoutes'));
 app.use('/api/shifts', require('./routes/shiftRoutes'));
 app.use('/api/subs', require('./routes/substitutionRoutes'));
 app.use('/api/leads', require('./routes/leadRoutes'));
+app.use('/api/crm', require('./routes/crmRoutes'));
 app.use('/api/push', require('./routes/pushRoutes'));
 app.use('/api/honors', require('./routes/honorRoutes'));
 app.use('/api/feed', require('./routes/feedRoutes'));
