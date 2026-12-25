@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /** Jurnal o'zgarishlari tarixi (kim, qachon, nimani o'zgartirdi) — rahbar ko'radi */
 const schema = new mongoose.Schema(
@@ -18,4 +19,5 @@ const schema = new mongoose.Schema(
 schema.index({ group_name: 1, createdAt: -1 });
 schema.index({ createdAt: 1 }, { expireAfterSeconds: 400 * 24 * 3600 });
 
+schema.plugin(tenant);
 module.exports = mongoose.model('JournalLog', schema);

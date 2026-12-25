@@ -8,6 +8,7 @@
 const Group = require('../models/Group');
 const User = require('../models/User');
 const D = require('../lib/dayStatus');
+const { ACTIVE } = require('../lib/pause');
 const { emit } = require('../lib/events');
 
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('jadval xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
@@ -51,7 +52,7 @@ const list = wrap(async (req, res) => {
 });
 
 async function notify(g, actor, title, body) {
-  const studs = await User.find({ role: 'student', group_name: g.name, status: { $ne: 'blocked' } }).select('_id').lean();
+  const studs = await User.find({ role: 'student', group_name: g.name, status: ACTIVE }).select('_id').lean();
   const par = await User.find({ role: 'parent', children: { $in: studs.map((s) => s._id) } }).select('_id').lean();
   const tch = await User.find({ role: 'teacher', teacher_groups: g.name }).select('_id').lean();
   const to = [...studs, ...par, ...tch].map((u) => u._id).filter((id) => String(id) !== String(actor._id));

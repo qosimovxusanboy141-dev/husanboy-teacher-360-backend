@@ -9,6 +9,7 @@ const D = require('../lib/dayStatus');
 const X = require('../lib/botText');
 const { weeklyStats } = require('../lib/weeklyStats');
 const { subscriptionInfo, nextDueDate } = require('../lib/subscription');
+const P = require('../lib/pause');
 const { T, esc } = X;
 
 const PARENT_KB = [
@@ -80,14 +81,16 @@ function createBot(deps) {
     const group = student.group_name ? await Group.findOne({ name: student.group_name }).lean() : null;
     const cs = await CourseState.findOne({ user: student._id }).select('state.pts state.d').lean();
     const joined = student.createdAt ? D.tashkentNow(new Date(student.createdAt)).date : null;
-    return D.studentStatus({ group, state: cs && cs.state, excused_dates: student.excused_dates, today, hour, joined });
+    return D.studentStatus({ group, state: cs && cs.state, excused_dates: P.excusedDates(student), today, hour, joined });
   }
 
   async function linkedKids(chat) {
     return User.find({ role: 'student', parent_chats: chat })
-      .select('full_name group_name excused_dates createdAt subscription_end_date extension_until on_trial monthly_fee status streak')
+      .select('full_name group_name excused_dates createdAt subscription_end_date extension_until on_trial monthly_fee status streak pause freezes')
       .lean();
   }
+  /** Muzlatilgan yoki arxivdagi farzand uchun matn (bo'lmasa null) */
+  const pausedCard = (k) => (P.isPaused(k) && k.pause ? T.paused(k.full_name, k.group_name, P.view(k, { pay: true })) : null);
 
   async function notifyPaymentReceipt(student, paymentObj = null, nowDate = new Date()) {
     const parents = (student && student.parent_chats) || [];
@@ -130,7 +133,7 @@ function createBot(deps) {
   }
 
   async function sendPaidLookup(chat, query) {
-    const students = await User.find({ role: 'student' }).select('full_name group_name monthly_fee').lean();
+    const students = await User.find({ role: 'student', status: { $ne: 'archived' } }).select('full_name group_name monthly_fee').lean();
     const found = X.matchStudents(query, students);
     if (!found.length) return void (await send(chat, T.notFound, null, TEACHER_KB));
     const rows = found.map((s) => [
@@ -187,6 +190,7 @@ function createBot(deps) {
       const lines = [];
       for (const k of kids) {
         if (text === '/bolalarim') lines.push(`👤 <b>${esc(k.full_name)}</b> (${esc(k.group_name || 'Guruhsiz')})`);
+        else if (pausedCard(k)) lines.push(pausedCard(k));
         else {
           const stInfo = await stateOf(k, now.date, now.hour);
           const fl = FocusLog && typeof FocusLog.findOne === 'function'
@@ -218,10 +222,11 @@ function createBot(deps) {
       const now = D.tashkentNow();
       const cards = [];
       for (const k of kids) {
+        if (pausedCard(k)) { cards.push(pausedCard(k)); continue; }
         const g = k.group_name ? await Group.findOne({ name: k.group_name }).lean() : null;
         const cs = await CourseState.findOne({ user: k._id }).select('state.pts state.d').lean();
         const joined = k.createdAt ? D.tashkentNow(new Date(k.createdAt)).date : null;
-        const w = weeklyStats({ group: g, state: cs && cs.state, excused_dates: k.excused_dates, today: now.date, joined });
+        const w = weeklyStats({ group: g, state: cs && cs.state, excused_dates: P.excusedDates(k), today: now.date, joined });
         cards.push(T.weekly(k.full_name, w, k.group_name));
       }
       return void (await send(chat, cards.join('\n\n'), null, PARENT_KB));
@@ -233,7 +238,8 @@ function createBot(deps) {
       const now = D.tashkentNow();
       const cards = [];
       for (const k of kids) {
-        const peers = await User.find({ role: 'student', group_name: k.group_name, status: { $ne: 'blocked' } }).select('_id').lean();
+        if (pausedCard(k)) { cards.push(pausedCard(k)); continue; }
+        const peers = await User.find({ role: 'student', group_name: k.group_name, status: P.ACTIVE }).select('_id').lean();
         const peerIds = peers.length ? peers.map((p) => p._id) : [k._id];
         const states = await CourseState.find({ user: { $in: peerIds } }).select('user state.pts state.d').lean();
         const ptsMap = new Map(states.map((s) => [String(s.user), Number(s.state && s.state.pts) || 0]));
@@ -243,7 +249,7 @@ function createBot(deps) {
         const myCs = states.find((s) => String(s.user) === String(k._id));
         const g = k.group_name ? await Group.findOne({ name: k.group_name }).lean() : null;
         const joined = k.createdAt ? D.tashkentNow(new Date(k.createdAt)).date : null;
-        const w = weeklyStats({ group: g, state: myCs && myCs.state, excused_dates: k.excused_dates, today: now.date, joined });
+        const w = weeklyStats({ group: g, state: myCs && myCs.state, excused_dates: P.excusedDates(k), today: now.date, joined });
         const streakVal = Math.max(k.streak || 0, w.streak || 0);
         cards.push(T.rankingCard(k.full_name, k.group_name, rank, sorted.length, myPts, streakVal, w));
       }
@@ -255,6 +261,7 @@ function createBot(deps) {
       if (!kids.length) return void (await send(chat, T.noKids));
       const nowDate = new Date();
       for (const k of kids) {
+        if (pausedCard(k)) { await send(chat, pausedCard(k)); continue; } // muddat to'xtab turibdi, to'lov so'ralmaydi
         const info = subscriptionInfo(k, nowDate);
         const due = info.end_date ? nextDueDate(info.end_date) : null;
         const dueStr = due ? uzDate(new Date(due.getTime() + 5 * 3600000)) : '';
@@ -326,10 +333,10 @@ function createBot(deps) {
 
     if (text === '💳 Qarzdorlar / To‘lovlar' && isTeacher(chat)) {
       const nowDate = new Date();
-      const students = await User.find({ role: 'student' }).select('full_name group_name subscription_end_date monthly_fee status').lean();
+      const students = await User.find({ role: 'student', status: P.NOT_PAUSED }).select('full_name group_name subscription_end_date monthly_fee status').lean();
       const list = [];
       for (const s of students) {
-        if (!s.subscription_end_date) continue;
+        if (!s.subscription_end_date || P.isPaused(s)) continue;
         const info = subscriptionInfo(s, nowDate);
         if (info.state === 'blocked' || info.state === 'grace' || (info.state === 'paid' && info.days_left <= 3)) {
           const tag = info.state === 'blocked' ? '🔒 Blok' : info.state === 'grace' ? `⏳ Muddat o‘tgan (${info.grace_days_left}k)` : `🔔 ${info.days_left} kun qoldi`;
@@ -366,7 +373,7 @@ function createBot(deps) {
     if (st && st.step === 'await_broadcast' && isTeacher(chat)) {
       await BotState.deleteOne({ chat_id: chat });
       if (!text || /^bekor$/i.test(text)) return void (await send(chat, '❎ E’lon bekor qilindi.', null, TEACHER_KB));
-      const allStudents = await User.find({ role: 'student' }).select('parent_chats').lean();
+      const allStudents = await User.find({ role: 'student', status: { $ne: 'archived' } }).select('parent_chats').lean();
       const uniqueParents = [...new Set(allStudents.flatMap((s) => s.parent_chats || []))];
       let okCount = 0;
       const body = `📢 <b>Enzo Academy e’loni:</b>\n\n${esc(text)}`;
@@ -408,7 +415,7 @@ function createBot(deps) {
     }
 
     if (!st || st.step !== 'await_name') return void (await send(chat, 'Boshlash uchun /start ni bosing.'));
-    const students = await User.find({ role: 'student' }).select('full_name group_name subscription_end_date').lean();
+    const students = await User.find({ role: 'student', status: { $ne: 'archived' } }).select('full_name group_name subscription_end_date').lean();
     const found = X.matchStudents(text, students);
     if (!found.length) {
       const tries = (st.tries || 0) + 1;
@@ -469,7 +476,7 @@ function createBot(deps) {
       await send(chat, T.askReceipt);
     } else if (kind === 'payok' && isTeacher(chat)) {
       let paid;
-      try { paid = await recordTelegramPayment(student); } catch (e) { await send(chat, `⚠️ ${esc(e.message || "To'lov yozilmadi")}. Ilovadagi «To'lovlar» bo'limidan kiriting.`, null, TEACHER_KB); return; }
+      try { paid = await recordTelegramPayment(student); } catch (e) { await send(chat, `⚠️ ${esc(String(e.message || "To'lov yozilmadi").replace(/\.$/, ''))}. Ilovadagi «To'lovlar» bo'limidan kiriting.`, null, TEACHER_KB); return; }
       const { target, sentCount } = paid;
       const due = nextDueDate(target);
       const dueStr = due ? uzDate(new Date(due.getTime() + 5 * 3600000)) : '';
@@ -532,9 +539,10 @@ function createBot(deps) {
   async function collect(now) {
     const groups = await Group.find().lean();
     const gBy = new Map(groups.map((g) => [g.name, g]));
-    const students = await User.find({ role: 'student' })
-      .select('full_name group_name excused_dates createdAt parent_chats subscription_end_date extension_until on_trial monthly_fee status streak')
-      .lean();
+    // muzlatilgan va arxivdagilar: na ogohlantirish, na to'lov eslatmasi, na hisobot
+    const students = (await User.find({ role: 'student', status: P.NOT_PAUSED })
+      .select('full_name group_name excused_dates createdAt parent_chats subscription_end_date extension_until on_trial monthly_fee status streak pause freezes')
+      .lean()).filter((s) => !P.isPaused(s));
     const cs = await CourseState.find({ user: { $in: students.map((s) => s._id) } }).select('user state.pts state.d').lean();
     const by = new Map(cs.map((c) => [String(c.user), c.state]));
     const fl = FocusLog && typeof FocusLog.find === 'function'
@@ -550,7 +558,7 @@ function createBot(deps) {
         state: by.get(String(s._id)),
         focus: focusBy.get(String(s._id)) || null,
         joined,
-        r: D.studentStatus({ group: g, state: by.get(String(s._id)), excused_dates: s.excused_dates, today: now.date, hour: now.hour, joined }),
+        r: D.studentStatus({ group: g, state: by.get(String(s._id)), excused_dates: P.excusedDates(s), today: now.date, hour: now.hour, joined }),
       };
     });
   }
@@ -591,7 +599,7 @@ function createBot(deps) {
 
   /** 15+ daqiqa o'yin yoki boshqa platformada o'tirgan va bugungi darsi bajarilmagan bo'lsa — darhol ota-onaga ogohlantirish */
   async function checkDistractionAlert(student, focus, nowDate = new Date()) {
-    if (!token || !student || student.status === 'blocked' || !focus || !focus.usage_access) return false;
+    if (!token || !student || P.OFF.includes(student.status) || !focus || !focus.usage_access) return false;
     const parents = student.parent_chats || [];
     if (!parents.length) return false;
     const now = D.tashkentNow(nowDate);
@@ -642,7 +650,7 @@ function createBot(deps) {
         }
       }
       if (r.status === 'done' && parents.length) {
-        const w = weeklyStats({ group: g, state, excused_dates: s.excused_dates, today: now.date, joined });
+        const w = weeklyStats({ group: g, state, excused_dates: P.excusedDates(s), today: now.date, joined });
         const streakVal = Math.max(s.streak || 0, w.streak || 0);
         if (
           await once(`done:${s._id}:${now.date}`, async () => {
@@ -719,7 +727,7 @@ function createBot(deps) {
         }
       }
       if (s.status !== 'blocked' && D.weekdayOf(now.date) === 7 && now.hour >= 19) {
-        const w = weeklyStats({ group: g, state, excused_dates: s.excused_dates, today: now.date, joined });
+        const w = weeklyStats({ group: g, state, excused_dates: P.excusedDates(s), today: now.date, joined });
         if (w.lesson > 0 && (await once(`weekly:${s._id}:${now.date}`, () => fanout(T.weekly(s.full_name, w, s.group_name))))) sent.weekly++;
       }
     }

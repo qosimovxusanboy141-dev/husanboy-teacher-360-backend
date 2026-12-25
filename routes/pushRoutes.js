@@ -8,7 +8,9 @@ const ok = (t) => typeof t === 'string' && t.length >= 20 && t.length <= 4096 &&
 r.post('/token', protect, async (req, res) => {
   const t = String((req.body || {}).token || '');
   if (!ok(t)) return res.status(400).json({ message: "Token noto'g'ri" });
-  await User.updateMany({ push_tokens: t, _id: { $ne: req.user._id } }, { $pull: { push_tokens: t } });
+  // keep: shu telefonda saqlangan boshqa profillar (bola va ota-ona bitta telefonda). Qolgan hisoblardan token olib tashlanadi.
+  const keep = (Array.isArray((req.body || {}).keep) ? req.body.keep : []).map(String).filter((x) => /^[a-f0-9]{24}$/i.test(x)).slice(0, 8);
+  await User.updateMany({ push_tokens: t, _id: { $nin: [req.user._id, ...keep] } }, { $pull: { push_tokens: t } });
   await User.updateOne({ _id: req.user._id }, { $pull: { push_tokens: t } });
   await User.updateOne({ _id: req.user._id }, { $push: { push_tokens: { $each: [t], $slice: -5 } } });
   res.status(200).json({ ok: true, enabled: enabled() });

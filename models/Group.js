@@ -1,9 +1,10 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 const groupSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 40 },
-    name_key: { type: String, required: true, unique: true },
+    name_key: { type: String, required: true }, // markaz ichida takrorlanmaydi (pastdagi indeks)
     order: { type: Number, default: 0 },
     // Dars jadvali (Toshkent vaqti). Du=1 ... Ya=7. Bo'sh = Du–Sha.
     lesson_days: { type: [Number], default: undefined },
@@ -19,4 +20,6 @@ const groupSchema = new mongoose.Schema(
 );
 groupSchema.statics.keyOf = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
+groupSchema.index({ org: 1, name_key: 1 }, { unique: true });
+groupSchema.plugin(tenant);
 module.exports = mongoose.model('Group', groupSchema);

@@ -4,8 +4,10 @@
  */
 const User = require('../models/User');
 const { evaluateSubscription } = require('../middleware/checkSubscription');
-const { publicUser } = require('./authController');
+const { publicUser, fullUser } = require('./authController');
 const { TOTAL_DAYS, levelForDay } = require('../lib/course450');
+const { NOT_PAUSED } = require('../lib/pause');
+const { publicName, publicPhoto } = require('../lib/publicName');
 
 const coursePercent = (u) => Math.min(100, Math.round(((u.course_days_done || 0) / TOTAL_DAYS) * 100));
 const dayOf = (u) => u.course_day || u.current_day || 1;
@@ -14,7 +16,7 @@ const dayOf = (u) => u.course_day || u.current_day || 1;
 const getMe = async (req, res) => {
   try {
     await evaluateSubscription(req.user);
-    res.status(200).json({ user: publicUser(req.user) });
+    res.status(200).json({ user: await fullUser(req.user) });
   } catch (error) {
     console.error('getMe xatosi:', error);
     res.status(500).json({ message: 'Server xatosi' });
@@ -42,7 +44,7 @@ const getMyProgress = async (req, res) => {
  */
 const getLeaderboard = async (req, res) => {
   try {
-    const students = await User.find({ role: 'student' }).select('full_name group_name avatar level current_day course_day course_days_done course_points').lean();
+    const students = await User.find({ role: 'student', status: NOT_PAUSED }).select('full_name group_name avatar level current_day course_day course_days_done course_points').lean();
     const rows = students
       .map((u) => ({
         id: u._id, full_name: u.full_name, group_name: u.group_name, avatar: u.avatar, level: u.level,
@@ -50,7 +52,7 @@ const getLeaderboard = async (req, res) => {
         is_me: String(u._id) === String(req.user._id),
       }))
       .sort((a, b) => b.course_percent - a.course_percent || b.points - a.points || a.full_name.localeCompare(b.full_name));
-    rows.forEach((r, i) => { r.rank = i + 1; });
+    rows.forEach((r, i) => { r.rank = i + 1; r.full_name = publicName(r.full_name, r.is_me); r.avatar = publicPhoto(r.avatar, r.is_me); });
     res.status(200).json({ leaderboard: rows });
   } catch (error) {
     console.error('getLeaderboard xatosi:', error);

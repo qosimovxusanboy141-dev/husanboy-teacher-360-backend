@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /** Ustoz davomati: bir guruhning bir kunlik darsi — keldi / boshladi / tugatdi (server vaqti). */
 const schema = new mongoose.Schema({
   teacher: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -13,7 +14,8 @@ const schema = new mongoose.Schema({
   auto_closed: { type: Boolean, default: false },
   substitute: { type: Boolean, default: false }, // o'rinbosar ustoz o'tgan dars
 }, { timestamps: true });
-schema.index({ group: 1, date: 1 }, { unique: true });
+schema.index({ org: 1, group: 1, date: 1 }, { unique: true });
 schema.index({ teacher: 1, date: -1 });
 schema.index({ date: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('TeacherShift', schema);

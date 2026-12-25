@@ -12,6 +12,7 @@ const TeacherShift = require('../models/TeacherShift');
 const User = require('../models/User');
 const Attendance = require('../models/Attendance');
 const D = require('../lib/dayStatus');
+const { ACTIVE } = require('../lib/pause');
 const G = require('../lib/groups');
 const { emit } = require('../lib/events');
 const { build } = require('../lib/xlsx');
@@ -59,7 +60,7 @@ const today = wrap(async (req, res) => {
 });
 
 async function parentsOfGroup(group) {
-  const studs = await User.find({ role: 'student', group_name: group, status: { $ne: 'blocked' } }).select('_id full_name group_name').lean();
+  const studs = await User.find({ role: 'student', group_name: group, status: ACTIVE }).select('_id full_name group_name').lean();
   return studs;
 }
 

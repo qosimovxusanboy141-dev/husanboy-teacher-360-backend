@@ -3,6 +3,7 @@
  */
 const User = require('../models/User');
 const C = require('../lib/course450');
+const { NOT_PAUSED } = require('../lib/pause');
 
 const wrap = (fn) => async (req, res) => {
   try { await fn(req, res); } catch (e) { console.error('teacherController xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); }
@@ -14,7 +15,7 @@ const wrap = (fn) => async (req, res) => {
  * kitobdagi joyi ("Key Words ..., 12-bet"), grammatika mavzusi va o'quvchilar ro'yxati.
  */
 const todayPanel = wrap(async (req, res) => {
-  const filter = { role: 'student' };
+  const filter = { role: 'student', status: NOT_PAUSED };
   if (req.query.group) filter.group_name = String(req.query.group);
   const students = await User.find(filter).select('full_name group_name current_day course_day status').sort({ full_name: 1 }).lean();
   const groups = new Map();

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /** Yutuqlar lentasi: o'quvchi o'zi tanlab ulashgan, tizim yaratgan natija kartasi. Izoh yo'q, faqat tayyor reaksiyalar. */
 const schema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -20,4 +21,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 schema.index({ user: 1, key: 1 }, { unique: true });
 schema.index({ hidden: 1, createdAt: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('Post', schema);

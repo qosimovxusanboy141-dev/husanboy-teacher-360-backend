@@ -1,8 +1,10 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /**
  * Voqea (bildirishnoma). Har muhim harakat shu yerga yoziladi.
  *  to      — kimlarga ko'rinadi (o'quvchi, ota-ona, ustoz). Rahbar (admin) HAMMASINI ko'radi.
+ *  twin    — boshqa voqeaning qisqa nusxasi (masalan ustoz uchun to'lovsiz matn): rahbar ro'yxatida ikkinchi marta chiqmaydi
  *  key     — takrorlanmaslik uchun (masalan davomat: att:<o'quvchi>:<sana> — o'zgarsa yangilanadi)
  */
 const schema = new mongoose.Schema(
@@ -20,12 +22,14 @@ const schema = new mongoose.Schema(
     to: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     read_by: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     key: { type: String, default: undefined },
+    twin: { type: Boolean, default: undefined },
   },
   { timestamps: true }
 );
 schema.index({ to: 1, createdAt: -1 });
 schema.index({ student: 1, createdAt: -1 });
-schema.index({ key: 1 }, { unique: true, sparse: true });
+schema.index({ org: 1, key: 1 }, { unique: true, partialFilterExpression: { key: { $type: 'string' } } });
 schema.index({ createdAt: 1 }, { expireAfterSeconds: 200 * 24 * 3600 }); // ~6,5 oydan keyin o'chadi
 
+schema.plugin(tenant);
 module.exports = mongoose.model('Event', schema);

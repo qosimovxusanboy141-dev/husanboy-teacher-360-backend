@@ -35,7 +35,7 @@ const teacherChoice = wrap(async (req, res) => {
   if (!isId(student_id)) return res.status(400).json({ message: "O'quvchini tanlang" });
   if (note.length < 3) return res.status(400).json({ message: 'Nima uchun? (qisqa izoh yozing)' });
   const st = await User.findById(student_id).select('full_name group_name role status share_off program').lean();
-  if (!st || st.role !== 'student' || st.status === 'blocked') return res.status(404).json({ message: "O'quvchi topilmadi" });
+  if (!st || st.role !== 'student' || require('../lib/pause').OFF.includes(st.status)) return res.status(404).json({ message: "O'quvchi topilmadi" });
   if (req.user.role === 'teacher' && !(req.user.teacher_groups || []).includes(st.group_name)) return res.status(403).json({ message: 'Bu o\'quvchi sizning guruhingizda emas' });
   if (st.share_off) return res.status(400).json({ message: "Ota-onasi unvonlarda ko'rsatishni o'chirgan" });
   const weekAgo = new Date(Date.now() - 7 * 864e5);

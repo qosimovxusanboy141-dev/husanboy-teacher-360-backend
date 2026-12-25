@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /**
  * Vazifa (ustoz yoki rahbar guruhga beradi). Turlar:
  *  course — kurs kuni (ilova o'zi tekshiradi: shu kun natijasi bo'lsa bajarildi)
@@ -24,4 +25,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 schema.index({ group_name: 1, due_at: -1 });
 schema.index({ settled: 1, due_at: 1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('Task', schema);

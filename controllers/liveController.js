@@ -4,6 +4,7 @@
  */
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const P = require('../lib/pause');
 const LiveRoom = require('../models/LiveRoom');
 const LiveMeter = require('../models/LiveMeter');
 const Attendance = require('../models/Attendance');
@@ -53,7 +54,7 @@ async function myRights(user, room, acc) {
   const m = await meter();
   const host = acc === 'host' || acc === 'cohost' || acc === 'observer';
   const sendMax = minQ(host ? '1080' : '480', m.ceiling);
-  return { access: acc, is_host: acc === 'host' || acc === 'cohost', can_moderate: acc === 'host' || acc === 'cohost' || acc === 'observer', can_cam: camAllowed(user) && m.ceiling !== 'audio', send_max: sendMax, recv_max: m.ceiling, speak_default: host || room.kind !== 'lesson', ...(user.role === 'admin' ? { level: m.level } : {}) };
+  return { access: acc, is_host: acc === 'host' || acc === 'cohost', can_moderate: acc === 'host' || acc === 'cohost' || acc === 'observer', can_cam: camAllowed(user) && m.ceiling !== 'audio', send_max: sendMax, recv_max: m.ceiling, speak_default: host || room.kind !== 'lesson', ...(user.owner ? { level: m.level } : {}) };
 }
 
 /* ---------- ro'yxat ---------- */
@@ -77,13 +78,13 @@ const list = wrap(async (req, res) => {
   const ord = { live: 0, scheduled: 1, ended: 2, canceled: 3 };
   rows.sort((a, b) => ord[a.status] - ord[b.status] || (a.status === 'ended' ? new Date(b.starts_at) - new Date(a.starts_at) : new Date(a.starts_at) - new Date(b.starts_at)));
   const m = await meter();
-  res.status(200).json({ rooms: rows.map((r) => roomView(r, req.user)), can_create: HOSTS.includes(req.user.role), meter: req.user.role === 'admin' ? m : null, kinds: req.user.role === 'administrator' ? ['meeting', 'private'] : HOSTS.includes(req.user.role) ? ['lesson', 'meeting', 'private'] : [] });
+  res.status(200).json({ rooms: rows.map((r) => roomView(r, req.user)), can_create: HOSTS.includes(req.user.role), meter: req.user.owner ? m : null, kinds: req.user.role === 'administrator' ? ['meeting', 'private'] : HOSTS.includes(req.user.role) ? ['lesson', 'meeting', 'private'] : [] });
 });
 
 /* ---------- yaratish ---------- */
 async function audienceIds(room) {
-  if (room.kind === 'lesson') return (await User.find({ role: 'student', group_name: room.group_name, status: { $ne: 'blocked' } }).select('_id').lean()).map((u) => u._id);
-  if (room.kind === 'meeting') { const st = await User.find({ role: 'student', group_name: room.group_name }).select('_id').lean(); return (await User.find({ role: 'parent', children: { $in: st.map((s) => s._id) } }).select('_id').lean()).map((u) => u._id); }
+  if (room.kind === 'lesson') return (await User.find({ role: 'student', group_name: room.group_name, status: P.ACTIVE }).select('_id').lean()).map((u) => u._id);
+  if (room.kind === 'meeting') { const st = await User.find({ role: 'student', group_name: room.group_name, status: P.NOT_PAUSED }).select('_id').lean(); return (await User.find({ role: 'parent', children: { $in: st.map((s) => s._id) } }).select('_id').lean()).map((u) => u._id); }
   return room.parent ? [room.parent] : [];
 }
 async function notifyRoom(room, title, body, key) {
@@ -158,8 +159,9 @@ async function settleAttendance(room) {
 async function endRoom(room) {
   if (room.status === 'ended') return;
   room.status = 'ended'; room.ended_at = new Date();
+  const live = room.participants.filter((p) => p.tracks.length).map((p) => [{ cf_session: p.cf_session }, p.tracks.map((t) => ({ mid: t.mid }))]);
   for (const p of room.participants) { p.tracks = []; p.cam = false; p.mic = false; }
-  await room.save();
+  await room.save(); live.forEach(([p, t]) => sfuCut(p, t));
   await settleAttendance(room);
 }
 const end = wrap(async (req, res) => {
@@ -172,17 +174,30 @@ const end = wrap(async (req, res) => {
 
 /* ---------- xonaga kirish, holat, boshqaruv ---------- */
 function partOf(room, user) { return room.participants.find((p) => String(p.user) === String(user._id)); }
+/** Bitta ishtirokchini atomar yozish: 30 kishi bir vaqtda yozsa ham birortasining o'zgarishi yo'qolmaydi */
+const setPart = (room, user, set, more = {}) => LiveRoom.findOneAndUpdate({ _id: room._id, 'participants.user': user }, { ...more, $set: Object.fromEntries(Object.entries(set).map(([k, v]) => [`participants.$.${k}`, v])) }, { returnDocument: 'after' });
+/** Ovoz yoki kamerani Cloudflare'ning o'zida uzish: ruxsat olib qo'yilsa, telefon to'xtatmasa ham boshqalarga bormaydi */
+function sfuCut(p, tracks) {
+  const mids = tracks.map((t) => t.mid).filter(Boolean).map((mid) => ({ mid }));
+  if (p.cf_session && mids.length && cf.ready()) cf.tracksClose(p.cf_session, { tracks: mids, force: true }).catch((e) => console.error('live uzish:', e.message));
+}
+async function cut(room, p, kinds) {
+  const out = p.tracks.filter((t) => kinds.includes(t.kind)); if (!out.length) return;
+  await LiveRoom.updateOne({ _id: room._id, 'participants.user': p.user }, { $pull: { 'participants.$.tracks': { name: { $in: out.map((t) => t.name) } } } });
+  sfuCut(p, out);
+}
 const join = wrap(async (req, res) => {
   const x = await loadRoom(req, res); if (!x) return;
-  const { room, acc } = x, u = req.user;
+  const { acc } = x, u = req.user; let { room } = x;
   if (room.status !== 'live') return res.status(400).json({ message: room.status === 'scheduled' ? `${hhmm(room.starts_at)} da boshlanadi` : 'Tugagan' });
   let p = partOf(room, u);
   if (p && p.kicked) return res.status(403).json({ message: 'Siz bu uchrashuvdan chiqarilgansiz' });
-  const rights = await myRights(u, room, acc);
-  const now = new Date();
-  if (!p) { room.participants.push({ user: u._id, role: acc === 'observer' ? 'observer' : u.role, name: u.full_name, first_join: now, last_seen: now, can_speak: rights.speak_default }); p = room.participants[room.participants.length - 1]; }
-  else p.last_seen = now;
-  await room.save();
+  const rights = await myRights(u, room, acc), now = new Date();
+  if (!p) {
+    await LiveRoom.updateOne({ _id: room._id, 'participants.user': { $ne: u._id } }, { $push: { participants: { user: u._id, role: acc === 'observer' ? 'observer' : u.role, name: u.full_name, first_join: now, last_seen: now, can_speak: rights.speak_default } } });
+    room = await LiveRoom.findById(room._id);
+  } else room = await setPart(room, u._id, { last_seen: now, tracks: [], cf_session: '', cf_recv: '', cam: false, mic: false });
+  p = partOf(room, u);
   res.status(200).json({ room: roomView(room.toObject(), u), me: { ...rights, can_speak: p.can_speak || rights.is_host }, media: { provider: 'cloudflare-sfu', ready: cf.ready() }, qualities: QUALITIES });
 });
 
@@ -194,7 +209,7 @@ function stateView(room, u, acc) {
     me: me ? { can_speak: me.can_speak || acc === 'host' || acc === 'cohost', kicked: me.kicked, hand: me.hand } : null,
     people: room.participants.filter((p) => !p.kicked && p.last_seen && now - new Date(p.last_seen).getTime() < ONLINE_MS).map((p) => ({
       id: String(p.user), name: p.name, role: p.role, host: String(p.user) === String(room.host), cam: p.cam, mic: p.mic, hand: p.hand, can_speak: p.can_speak,
-      cf_session: p.cf_session || null, tracks: p.tracks,
+      cf_session: p.cf_session || null, tracks: p.tracks.map((t) => ({ name: t.name, kind: t.kind, ...(t.h ? { h: t.h, layers: t.layers } : {}) })),
     })),
     total: room.participants.length,
   };
@@ -204,25 +219,23 @@ const state = wrap(async (req, res) => {
   res.status(200).json(stateView(x.room, req.user, x.acc));
 });
 
-/** Har ~5 soniyada: men shu yerdaman (kamera/mikrofon holati, sifat). Vaqt va taxminiy trafik hisoblanadi. */
+/** Har 3-5 soniyada: men shu yerdaman (kamera/mikrofon holati, sifat). Vaqt va taxminiy trafik hisoblanadi. */
 const ping = wrap(async (req, res) => {
   const x = await loadRoom(req, res); if (!x) return;
-  const { room, acc } = x, u = req.user, b = req.body || {};
+  const { acc } = x, u = req.user, b = req.body || {}; let { room } = x;
   const p = partOf(room, u);
   if (!p || room.status !== 'live') return res.status(200).json(stateView(room, u, acc));
   if (p.kicked) return res.status(403).json({ message: 'Chiqarilgansiz' });
   const now = new Date(), dt = p.last_seen ? (now - p.last_seen) / 1000 : 0;
-  if (dt > 0 && dt < 30) p.total_sec += Math.round(dt);
-  p.last_seen = now;
-  const rights = await myRights(u, room, acc);
-  p.cam = !!b.cam && rights.can_cam;
-  p.mic = !!b.mic && (p.can_speak || rights.is_host);
-  if (QUALITIES.includes(b.quality)) p.quality = b.quality;
-  await room.save();
+  const rights = await myRights(u, room, acc), speak = p.can_speak || rights.is_host;
+  const lost = [...(rights.can_cam ? [] : ['video']), ...(speak ? [] : ['audio'])].filter((k) => p.tracks.some((t) => t.kind === k));
+  if (lost.length) await cut(room, p, lost);
+  const quality = QUALITIES.includes(b.quality) ? b.quality : p.quality;
+  room = await setPart(room, u._id, { last_seen: now, cam: !!b.cam && rights.can_cam, mic: !!b.mic && speak, quality }, dt > 0 && dt < 30 ? { $inc: { 'participants.$.total_sec': Math.round(dt) } } : {}) || room;
   // taxminiy trafik: men qabul qilayotgan videolar
   if (dt > 0 && dt < 30) {
-    const others = room.participants.filter((o) => o !== p && !o.kicked && o.last_seen && now - new Date(o.last_seen).getTime() < ONLINE_MS);
-    const q = p.quality === 'auto' ? '720' : p.quality;
+    const others = room.participants.filter((o) => String(o.user) !== String(u._id) && !o.kicked && o.last_seen && now - new Date(o.last_seen).getTime() < ONLINE_MS);
+    const q = quality === 'auto' ? '720' : quality;
     const recv = minQ(q === 'audio' ? 'audio' : q, rights.recv_max);
     let mbps = 0;
     for (const o of others) mbps += o.cam ? (String(o.user) === String(room.host) ? MBPS[recv] : Math.min(MBPS[recv], 0.3)) : (o.mic ? MBPS.audio : 0);
@@ -234,35 +247,42 @@ const ping = wrap(async (req, res) => {
 const leave = wrap(async (req, res) => {
   const x = await loadRoom(req, res); if (!x) return;
   const p = partOf(x.room, req.user);
-  if (p) { const dt = p.last_seen ? (Date.now() - p.last_seen) / 1000 : 0; if (dt > 0 && dt < 30) p.total_sec += Math.round(dt); p.last_seen = new Date(Date.now() - ONLINE_MS - 1000); p.cam = false; p.mic = false; p.hand = false; p.tracks = []; await x.room.save(); }
+  if (p && !p.kicked) {
+    const dt = p.last_seen ? (Date.now() - p.last_seen) / 1000 : 0;
+    await setPart(x.room, req.user._id, { last_seen: new Date(Date.now() - ONLINE_MS - 1000), cam: false, mic: false, hand: false, tracks: [], cf_session: '', cf_recv: '' }, dt > 0 && dt < 30 ? { $inc: { 'participants.$.total_sec': Math.round(dt) } } : {});
+    sfuCut(p, p.tracks);
+  }
   res.status(200).json({ ok: true });
 });
 
 const hand = wrap(async (req, res) => {
   const x = await loadRoom(req, res); if (!x) return;
-  const p = partOf(x.room, req.user); if (!p) return res.status(400).json({ message: 'Avval kiring' });
-  p.hand = !!(req.body || {}).up; await x.room.save();
-  res.status(200).json(stateView(x.room, req.user, x.acc));
+  if (!partOf(x.room, req.user)) return res.status(400).json({ message: 'Avval kiring' });
+  res.status(200).json(stateView(await setPart(x.room, req.user._id, { hand: !!(req.body || {}).up }), req.user, x.acc));
 });
 const moderate = wrap(async (req, res) => {
   const x = await loadRoom(req, res); if (!x) return;
   if (!isMod(x.acc)) return res.status(403).json({ message: "Ruxsat yo'q" });
-  const b = req.body || {}, act = String(b.action || '');
-  if (act === 'mute_all') { x.room.muted_all_at = new Date(); for (const p of x.room.participants) if (String(p.user) !== String(x.room.host) && !['teacher', 'admin', 'observer'].includes(p.role)) { p.can_speak = x.room.kind === 'lesson' ? false : p.can_speak; p.mic = false; p.hand = false; } }
-  else {
-    const p = x.room.participants.find((q) => String(q.user) === String(b.user));
+  const b = req.body || {}, act = String(b.action || ''), { room } = x;
+  if (act === 'mute_all') {
+    const quiet = room.participants.filter((p) => String(p.user) !== String(room.host) && !['teacher', 'admin', 'observer'].includes(p.role));
+    await LiveRoom.updateOne({ _id: room._id }, { $set: { muted_all_at: new Date(), ...(quiet.length ? { 'participants.$[p].mic': false, 'participants.$[p].hand': false, ...(room.kind === 'lesson' ? { 'participants.$[p].can_speak': false } : {}) } : {}) } }, quiet.length ? { arrayFilters: [{ 'p.user': { $in: quiet.map((p) => p.user) } }] } : {});
+    for (const p of quiet) await cut(room, p, ['audio']);
+  } else {
+    const p = room.participants.find((q) => String(q.user) === String(b.user));
     if (!p) return res.status(404).json({ message: 'Ishtirokchi topilmadi' });
-    if (String(p.user) === String(x.room.host)) return res.status(400).json({ message: "Ochgan kishiga qo'llanmaydi" });
-    if (act === 'speak') { p.can_speak = !!b.allow; p.hand = false; if (!b.allow) p.mic = false; }
-    else if (act === 'cam_off') p.cam = false;
-    else if (act === 'kick') { p.kicked = true; p.cam = false; p.mic = false; p.tracks = []; }
+    if (String(p.user) === String(room.host)) return res.status(400).json({ message: "Ochgan kishiga qo'llanmaydi" });
+    if (act === 'speak') { await setPart(room, p.user, { can_speak: !!b.allow, hand: false, ...(b.allow ? {} : { mic: false }) }); if (!b.allow) await cut(room, p, ['audio']); }
+    else if (act === 'cam_off') { await setPart(room, p.user, { cam: false }); await cut(room, p, ['video']); }
+    else if (act === 'kick') { await setPart(room, p.user, { kicked: true, cam: false, mic: false, tracks: [] }); sfuCut(p, p.tracks); }
     else return res.status(400).json({ message: "Amal noto'g'ri" });
   }
-  await x.room.save();
-  res.status(200).json(stateView(x.room, req.user, x.acc));
+  res.status(200).json(stateView(await LiveRoom.findById(room._id), req.user, x.acc));
 });
 
-/* ---------- media: Cloudflare SFU (kalit faqat serverda) ---------- */
+/* ---------- media: Cloudflare SFU (kalit faqat serverda) ----------
+ * Har kishida ikkita ulanish: cf_session — o'zi yuboradigan (kamera, ovoz), cf_recv — boshqalarnikini oladigan.
+ * Bittasi uzilsa ikkinchisi ishlayveradi. Har javobdagi alohida trek xatosi (errorCode) ham tekshiriladi. */
 async function mediaPart(req, res) {
   const x = await loadRoom(req, res); if (!x) return null;
   if (x.room.status !== 'live') { res.status(400).json({ message: 'Uchrashuv faol emas' }); return null; }
@@ -270,49 +290,65 @@ async function mediaPart(req, res) {
   if (!p || p.kicked) { res.status(403).json({ message: 'Avval kiring' }); return null; }
   return { ...x, p };
 }
+const RID = /^[fhq]$/, layer = (r) => ({ preferredRid: r, priorityOrdering: r === 'q' ? 'none' : 'asciibetical', ridNotAvailable: 'asciibetical' });
+const kindOf = (t) => (String(t.kind || t.trackName).startsWith('a') ? 'audio' : 'video');
+const recvId = (p) => p.cf_recv || p.cf_session;
 const mediaSession = wrap(async (req, res) => {
   const x = await mediaPart(req, res); if (!x) return;
-  const s = await cf.newSession();
-  x.p.cf_session = s.sessionId; x.p.tracks = []; await x.room.save();
-  res.status(200).json({ sessionId: s.sessionId });
+  const recv = (req.body || {}).kind === 'recv';
+  const [s, ice] = await Promise.all([cf.newSession(), cf.iceServers()]);
+  await setPart(x.room, req.user._id, recv ? { cf_recv: s.sessionId } : { cf_session: s.sessionId, tracks: [] });
+  res.status(200).json({ sessionId: s.sessionId, iceServers: ice });
 });
 const mediaTracks = wrap(async (req, res) => {
   const x = await mediaPart(req, res); if (!x) return;
-  const b = req.body || {}, tracks = Array.isArray(b.tracks) ? b.tracks : [];
-  if (!x.p.cf_session || !tracks.length || tracks.length > 12) return res.status(400).json({ message: "Treklar noto'g'ri" });
+  const { room, p } = x, b = req.body || {}, tracks = Array.isArray(b.tracks) ? b.tracks.filter((t) => t && typeof t === 'object') : [];
+  const name = (t) => String(t.trackName || '');
+  if (!tracks.length || tracks.length > 12 || !tracks.every((t) => /^[\w.-]{1,64}$/.test(name(t)))) return res.status(400).json({ message: "Treklar noto'g'ri" });
   const local = tracks.every((t) => t.location === 'local'), remote = tracks.every((t) => t.location === 'remote');
-  if (!local && !remote) return res.status(400).json({ message: 'Treklar aralash bo\'lmasin' });
-  const rights = await myRights(req.user, x.room, x.acc);
+  if (!local && !remote) return res.status(400).json({ message: "Treklar aralash bo'lmasin" });
   if (local) {
+    const rights = await myRights(req.user, room, x.acc);
+    if (!p.cf_session || tracks.length > 2) return res.status(400).json({ message: "Treklar noto'g'ri" });
     for (const t of tracks) {
-      const kind = String(t.kind || (String(t.trackName).startsWith('audio') ? 'audio' : 'video'));
-      if (kind === 'video' && !rights.can_cam) return res.status(403).json({ message: "Kamera uchun ruxsat yo'q" });
-      if (kind === 'audio' && !(x.p.can_speak || rights.is_host)) return res.status(403).json({ message: "Hozir so'z berilmagan" });
+      if (kindOf(t) === 'video' && !rights.can_cam) return res.status(403).json({ message: "Kamera uchun ruxsat yo'q" });
+      if (kindOf(t) === 'audio' && !(p.can_speak || rights.is_host)) return res.status(403).json({ message: "Hozir so'z berilmagan" });
     }
-  } else {
-    const sessions = new Set(x.room.participants.filter((p) => !p.kicked && p.cf_session).map((p) => p.cf_session));
-    if (!tracks.every((t) => sessions.has(t.sessionId))) return res.status(403).json({ message: 'Bu trek shu xonaniki emas' });
+    const out = await cf.tracksNew(p.cf_session, { sessionDescription: b.sessionDescription, tracks: tracks.map((t) => ({ location: 'local', mid: String(t.mid), trackName: name(t) })) });
+    const bad = new Set([].concat(out.tracks || []).filter((t) => t.errorCode).map((t) => String(t.trackName)));
+    const good = tracks.filter((t) => !bad.has(name(t))), kinds = good.map(kindOf), old = p.tracks.filter((t) => kinds.includes(t.kind));
+    const keep = p.tracks.filter((t) => !kinds.includes(t.kind)).map((t) => ({ name: t.name, kind: t.kind, mid: t.mid, h: t.h, layers: t.layers }));
+    // shu orada qayta ulangan bo'lsa (cf_session almashgan), eski ulanish treklari e'lon qilinmaydi
+    if (good.length) await LiveRoom.updateOne({ _id: room._id, participants: { $elemMatch: { user: req.user._id, cf_session: p.cf_session, kicked: { $ne: true } } } }, { $set: { 'participants.$.tracks': [...keep, ...good.map((t) => ({ name: name(t), kind: kindOf(t), mid: String(t.mid), h: kindOf(t) === 'video' ? Math.max(0, Math.min(2160, Math.round(Number(t.h) || 0))) : 0, layers: kindOf(t) === 'video' && /^[fhq]{0,3}$/.test(String(t.layers || '')) ? String(t.layers || '') : '' }))] } });
+    if (old.length) sfuCut(p, old);
+    return res.status(200).json(out);
   }
-  const out = await cf.tracksNew(x.p.cf_session, { sessionDescription: b.sessionDescription, tracks: tracks.map(({ kind, ...t }) => t) });
-  if (local) {
-    const names = new Set(x.p.tracks.map((t) => t.name));
-    for (const t of tracks) if (!names.has(t.trackName)) x.p.tracks.push({ name: t.trackName, kind: String(t.kind || (String(t.trackName).startsWith('audio') ? 'audio' : 'video')) });
-    await x.room.save();
-  }
-  res.status(200).json(out);
+  if (!recvId(p)) return res.status(400).json({ message: "Sessiya yo'q" });
+  const open = new Set(room.participants.filter((o) => !o.kicked && o.cf_session).flatMap((o) => o.tracks.map((t) => `${o.cf_session} ${t.name}`)));
+  const good = tracks.filter((t) => open.has(`${t.sessionId} ${name(t)}`)), gone = tracks.filter((t) => !good.includes(t));
+  if (!good.length) return res.status(403).json({ message: 'Bu trek shu xonaniki emas' });
+  const out = await cf.tracksNew(recvId(p), { tracks: good.map((t) => ({ location: 'remote', sessionId: String(t.sessionId), trackName: name(t), ...(RID.test(String(t.rid || '')) ? { simulcast: layer(t.rid) } : {}) })) });
+  res.status(200).json({ ...out, tracks: [...[].concat(out.tracks || []), ...gone.map((t) => ({ sessionId: t.sessionId, trackName: name(t), errorCode: 'not_found_track_error' }))] }); // endi to'xtatilgani: qolganlariga xalaqit bermaydi
+});
+/** Ko'rayotgan videoning o'lchamini almashtirish (katta ekran, kichik oyna, sekin internet) */
+const mediaUpdate = wrap(async (req, res) => {
+  const x = await mediaPart(req, res); if (!x) return;
+  const t = [].concat((req.body || {}).tracks || []).filter((q) => q && RID.test(String(q.rid || '')) && /^\w{1,8}$/.test(String(q.mid || ''))).slice(0, 12);
+  if (!recvId(x.p) || !t.length) return res.status(400).json({ message: "Treklar noto'g'ri" });
+  res.status(200).json(await cf.tracksUpdate(recvId(x.p), { tracks: t.map((q) => ({ mid: String(q.mid), simulcast: layer(q.rid) })) }));
 });
 const mediaRenegotiate = wrap(async (req, res) => {
   const x = await mediaPart(req, res); if (!x) return;
-  if (!x.p.cf_session) return res.status(400).json({ message: 'Sessiya yo\'q' });
-  res.status(200).json(await cf.renegotiate(x.p.cf_session, { sessionDescription: (req.body || {}).sessionDescription }));
+  if (!recvId(x.p)) return res.status(400).json({ message: "Sessiya yo'q" });
+  res.status(200).json(await cf.renegotiate(recvId(x.p), { sessionDescription: (req.body || {}).sessionDescription }));
 });
+/** names — o'zim yuborayotgan treklarni to'xtatish; mids — men olayotgan (boshqalarniki) treklarni to'xtatish */
 const mediaClose = wrap(async (req, res) => {
   const x = await mediaPart(req, res); if (!x) return;
-  if (!x.p.cf_session) return res.status(400).json({ message: 'Sessiya yo\'q' });
-  const b = req.body || {}, names = new Set((b.trackNames || []).map(String));
-  const out = await cf.tracksClose(x.p.cf_session, { sessionDescription: b.sessionDescription, tracks: b.tracks || [], force: !!b.force });
-  if (names.size) { x.p.tracks = x.p.tracks.filter((t) => !names.has(t.name)); await x.room.save(); }
-  res.status(200).json(out);
+  const b = req.body || {}, names = [].concat(b.names || []).map(String), mids = [].concat(b.mids || []).map(String).filter((m) => /^\w{1,8}$/.test(m)).slice(0, 64);
+  if (names.length) { const out = x.p.tracks.filter((t) => names.includes(t.name)); await LiveRoom.updateOne({ _id: x.room._id, 'participants.user': req.user._id }, { $pull: { 'participants.$.tracks': { name: { $in: names } } } }); sfuCut(x.p, out); }
+  if (mids.length && recvId(x.p)) await cf.tracksClose(recvId(x.p), { tracks: mids.map((mid) => ({ mid })), force: true });
+  res.status(200).json({ ok: true });
 });
 /** Telefon haqiqiy qabul qilingan baytlarni yuboradi (RTCPeerConnection.getStats). */
 const usage = wrap(async (req, res) => {
@@ -340,7 +376,7 @@ const camOk = wrap(async (req, res) => {
 });
 /** Ota-onalar ro'yxati (shaxsiy suhbat uchun): ustoz — o'z guruhlari, rahbar/administrator — hammasi */
 const parents = wrap(async (req, res) => {
-  const q = { role: 'student', status: { $ne: 'blocked' } };
+  const q = { role: 'student', status: { $nin: ['blocked', 'archived'] } }; // muzlatilgan bolaning ota-onasi bilan gaplashish mumkin
   if (req.user.role === 'teacher') q.group_name = { $in: req.user.teacher_groups || [] };
   const st = await User.find(q).select('full_name group_name').lean();
   const byId = new Map(st.map((s) => [String(s._id), s]));
@@ -365,4 +401,4 @@ async function liveTick(now = new Date()) {
   return { reminded, closed };
 }
 
-module.exports = { list, create, start, end, join, state, ping, leave, hand, moderate, mediaSession, mediaTracks, mediaRenegotiate, mediaClose, usage, getMeter, setMeter, camOk, parents, liveTick, meter };
+module.exports = { list, create, start, end, join, state, ping, leave, hand, moderate, mediaSession, mediaTracks, mediaUpdate, mediaRenegotiate, mediaClose, usage, getMeter, setMeter, camOk, parents, liveTick, meter };

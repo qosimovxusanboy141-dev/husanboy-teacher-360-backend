@@ -93,11 +93,12 @@ const standings = async (req, res) => {
     const w = weekWindow();
     const q = period === 'week' ? { createdAt: { $gte: w.start, $lt: w.end } } : period === 'month' ? { date: { $gte: todayKey().slice(0, 8) + '01' } } : {};
     const agg = await DayScore.aggregate([{ $match: q }, { $group: { _id: '$user', pts: { $sum: '$score' }, days: { $sum: 1 } } }]);
-    const studs = await User.find({ role: 'student', status: { $ne: 'blocked' } }).select('full_name group_name avatar current_day').lean();
+    const studs = await User.find({ role: 'student', status: require('../lib/pause').ACTIVE }).select('full_name group_name avatar current_day').lean();
     const by = new Map(agg.map((a) => [String(a._id), a]));
     const rows = studs.map((s) => { const a = by.get(String(s._id)) || { pts: 0, days: 0 }; return { id: String(s._id), full_name: s.full_name, group: s.group_name || '', avatar: s.avatar || '', pts: a.pts, days: a.days }; })
       .sort((a, b) => b.pts - a.pts || b.days - a.days || a.full_name.localeCompare(b.full_name));
-    rows.forEach((r, i) => { r.rank = r.pts > 0 ? i + 1 : null; });
+    const { publicName, publicPhoto } = require('../lib/publicName');
+    rows.forEach((r, i) => { const mine = r.id === String(req.user._id); r.rank = r.pts > 0 ? i + 1 : null; r.full_name = publicName(r.full_name, mine); r.avatar = publicPhoto(r.avatar, mine) || ''; });
     const g = new Map();
     for (const r of rows) { if (!r.group) continue; const x = g.get(r.group) || { group: r.group, pts: 0, students: 0, active: 0 }; x.pts += r.pts; x.students++; if (r.days) x.active++; g.set(r.group, x); }
     const groups = [...g.values()].map((x) => ({ ...x, avg: x.students ? Math.round(x.pts / x.students) : 0 })).sort((a, b) => b.avg - a.avg || b.pts - a.pts);

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 const Id = mongoose.Schema.Types.ObjectId;
 /** Ilova ichidagi xabar (ustoz/rahbar -> guruh, o'quvchilar, ota-onalar yoki bitta odam). Ovoz bazada (≤ 1 daqiqa). */
 const schema = new mongoose.Schema({
@@ -17,4 +18,5 @@ const schema = new mongoose.Schema({
 schema.index({ to: 1, createdAt: -1 });
 schema.index({ by: 1, createdAt: -1 });
 schema.index({ createdAt: 1 }, { expireAfterSeconds: 200 * 86400 });
+schema.plugin(tenant);
 module.exports = mongoose.model('Broadcast', schema);

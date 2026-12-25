@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /** Ustoz/rahbarning saqlangan vazifa shabloni */
 const schema = new mongoose.Schema({
   owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -7,4 +8,5 @@ const schema = new mongoose.Schema({
   kind: { type: String, required: true },
 }, { timestamps: true });
 schema.index({ owner: 1, createdAt: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('TaskTemplate', schema);

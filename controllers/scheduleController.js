@@ -6,6 +6,7 @@
  */
 const User = require('../models/User');
 const C = require('../lib/course450');
+const { NOT_PAUSED } = require('../lib/pause');
 
 const wrap = (fn) => async (req, res) => {
   try { await fn(req, res); } catch (e) { console.error('scheduleController xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); }
@@ -42,7 +43,7 @@ const studentSchedule = wrap(async (req, res) => {
 
 const adminSchedule = wrap(async (req, res) => {
   const s = buildSchedule();
-  const students = await User.find({ role: 'student' }).select('current_day course_day').lean();
+  const students = await User.find({ role: 'student', status: NOT_PAUSED }).select('current_day course_day').lean();
   const count = new Map();
   for (const u of students) { const d = C.studentDay(u); if (d) count.set(d, (count.get(d) || 0) + 1); }
   for (const d of s.days) d.students_here = count.get(d.day) || 0;

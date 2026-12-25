@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /**
  * E'lon (rahbar yoki ustoz beradi).
@@ -33,4 +34,5 @@ const schema = new mongoose.Schema(
 schema.index({ status: 1, starts_at: 1, ends_at: 1 });
 schema.index({ author: 1, createdAt: -1 });
 
+schema.plugin(tenant);
 module.exports = mongoose.model('Announcement', schema);

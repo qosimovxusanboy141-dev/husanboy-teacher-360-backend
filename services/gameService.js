@@ -6,6 +6,7 @@
 const User = require('../models/User');
 const G = require('../config/gamification');
 const { LEVELS, TOTAL_DAYS } = require('../config/curriculum');
+const { publicName } = require('../lib/publicName');
 
 const TZ_OFFSET_MS = 5 * 60 * 60 * 1000; // Toshkent UTC+5
 
@@ -180,7 +181,7 @@ async function weeklyBoard(userId, limit = 20) {
   const wk = weekKey();
   const top = await User.find({ role: 'student', status: 'active', week_key: wk, week_xp: { $gt: 0 } })
     .sort({ week_xp: -1, full_name: 1 }).limit(limit).select('full_name week_xp equipped streak').lean();
-  const rows = top.map((u, i) => ({ rank: i + 1, name: u.full_name, week_xp: u.week_xp, avatar: u.equipped?.avatar || null, streak: u.streak || 0, me: String(u._id) === String(userId) }));
+  const rows = top.map((u, i) => ({ rank: i + 1, name: publicName(u.full_name, String(u._id) === String(userId)), week_xp: u.week_xp, avatar: u.equipped?.avatar || null, streak: u.streak || 0, me: String(u._id) === String(userId) }));
   let me = rows.find((r) => r.me) || null;
   if (!me) {
     const mine = await User.findById(userId).select('week_key week_xp').lean();

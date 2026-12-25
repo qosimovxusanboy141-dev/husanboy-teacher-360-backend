@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /**
  * Kun natijasi (kurs kunining oxirida telefondan yuboriladi): ball, aniqlik, vaqtida tugatildimi.
@@ -20,4 +21,5 @@ const schema = new mongoose.Schema(
 schema.index({ user: 1, date: 1, day: 1 }, { unique: true });
 schema.index({ group_name: 1, date: 1 });
 
+schema.plugin(tenant);
 module.exports = mongoose.model('DayScore', schema);

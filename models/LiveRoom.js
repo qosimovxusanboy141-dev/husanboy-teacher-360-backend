@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /**
  * Onlayn uchrashuv (ilova ichida, Cloudflare Realtime SFU orqali):
  *  lesson  — jonli dars: ustoz/rahbar + guruh o'quvchilari
@@ -19,8 +20,9 @@ const part = new mongoose.Schema({
   can_speak: { type: Boolean, default: false },
   kicked: { type: Boolean, default: false },
   quality: { type: String, default: 'auto' },
-  cf_session: { type: String, default: '' }, // Cloudflare SFU sessionId (shu foydalanuvchiniki)
-  tracks: { type: [{ _id: false, name: String, kind: String }], default: [] }, // e'lon qilingan treklar (boshqalar shu bo'yicha tortib oladi)
+  cf_session: { type: String, default: '' }, // Cloudflare SFU: men yuboradigan ulanish
+  cf_recv: { type: String, default: '' }, // Cloudflare SFU: men oladigan ulanish
+  tracks: { type: [{ _id: false, name: String, kind: String, mid: String, h: Number, layers: String }], default: [] }, // e'lon qilingan treklar (boshqalar shu bo'yicha tortib oladi)
 }, { _id: false });
 
 const schema = new mongoose.Schema({
@@ -44,4 +46,5 @@ const schema = new mongoose.Schema({
 schema.index({ status: 1, starts_at: 1 });
 schema.index({ group_name: 1, starts_at: -1 });
 schema.index({ parent: 1, starts_at: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('LiveRoom', schema);

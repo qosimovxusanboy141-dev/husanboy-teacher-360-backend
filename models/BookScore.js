@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /** Kitob mashqlari natijasi: bitta o'quvchi, bitta kitob kuni (masalan A1 · Unit 1 · 2-kun) */
 const schema = new mongoose.Schema(
@@ -15,10 +16,13 @@ const schema = new mongoose.Schema(
     pct: { type: Number, default: 0 },
     by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     src: { type: String, enum: ['class', 'home'], default: 'class' }, // darsda (ustoz baholagan) yoki uyda (ilova tekshirgan)
+    dirty: { type: Boolean, default: false }, // saqlangan, lekin ota-onaga hisobot hali ketmagan
   },
   { timestamps: true }
 );
 schema.index({ user: 1, level: 1, unit: 1, day: 1, src: 1 }, { unique: true });
 schema.index({ group_name: 1, date: -1 });
+schema.index({ updatedAt: 1 }, { partialFilterExpression: { dirty: true } });
 
+schema.plugin(tenant);
 module.exports = mongoose.model('BookScore', schema);

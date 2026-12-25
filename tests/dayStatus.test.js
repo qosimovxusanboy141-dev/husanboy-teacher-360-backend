@@ -3,6 +3,18 @@ const assert = require('node:assert');
 const Module = require('module');
 const D = require('../lib/dayStatus');
 
+test("kursning haqiqiy yozuvi: sana '20261224' ko'rinishida; sandiq va vaqt ballari kun tugadi degani emas", () => {
+  const { summarize } = require('../lib/courseMerge');
+  const st = { cv: 360, u: 2, st: { n: 3, best: 3, last: '20261224' },
+    d: { 0: { c: 1, t: 90, s: { 0: 1 }, at: '20261223' }, 1: { c: 1, t: 85, at: '20261224' }, 2: { s: { 0: 1 }, t: null, c: 0 }, 3: { c: 1 }, 4: { s: { 0: 1 } } },
+    pts: { d0: { date: '20261223', p: 20 }, d1: { date: '20261224', p: 22 }, d2: { date: '20261225', p: 9 }, d3: { date: '20261220', p: 9 }, d4: { date: '20261226', p: 9 }, c4_1: { date: '20261227', p: 5, tm: 1 }, t4: { date: '20261228', p: -50, tm: 1 } } };
+  assert.deepEqual([...D.completionDates(st)].sort(), ['2026-12-20', '2026-12-23', '2026-12-24']); // 2 va 4 — kun tugamagan
+  const base = { group: { lesson_days: [1, 2, 3, 4, 5, 6] }, hour: 21, excused_dates: [] };
+  assert.equal(D.studentStatus({ ...base, state: st, today: '2026-12-24' }).status, 'done');
+  assert.equal(D.studentStatus({ ...base, state: st, today: '2026-12-25' }).status, 'missed'); assert.equal(D.studentStatus({ ...base, state: st, today: '2026-12-25' }).missed_in_row, 1);
+  const s = summarize(st); assert.equal(s.last_study_date, '2026-12-28'); assert.deepEqual(s.week_points, { '2026-W51': 9, '2026-W52': 20 + 22 + 9 + 9 + 5, '2026-W53': -50 });
+  assert.equal(D.iso('20261224'), '2026-12-24'); assert.equal(D.iso('2026-12-24'), '2026-12-24'); assert.equal(D.iso(null), ''); assert.equal([...D.completionDates(null)].length, 0);
+});
 const pts = (...dates) => ({ pts: Object.fromEntries(dates.map((d, i) => ['d' + i, { date: d, p: 5 }])) });
 // 2026-11-16 = dushanba
 const st = (o) => D.studentStatus({ group: null, today: '2026-11-16', hour: 12, ...o });

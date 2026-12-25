@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /** Guruh uchun uy vazifasi. O'z vaqtida topshirsa reward_ball beriladi, topshirmasa muddatdan keyin penalty_ball ayriladi (bir martalik). */
 const schema = new mongoose.Schema(
@@ -15,4 +16,5 @@ const schema = new mongoose.Schema(
 );
 schema.index({ group_name: 1, ends_at: -1 });
 
+schema.plugin(tenant);
 module.exports = mongoose.model('Homework', schema);

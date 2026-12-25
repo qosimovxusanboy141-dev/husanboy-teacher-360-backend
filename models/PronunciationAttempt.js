@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /** Talaffuz urinishlari tarixi (o'qituvchi o'quvchining rivojlanishini ko'ra oladi). Audio SAQLANMAYDI. */
 const schema = new mongoose.Schema(
@@ -16,4 +17,5 @@ const schema = new mongoose.Schema(
   { timestamps: true }
 );
 schema.index({ user: 1, createdAt: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('PronunciationAttempt', schema);

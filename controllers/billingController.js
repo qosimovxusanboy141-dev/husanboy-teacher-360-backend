@@ -12,7 +12,7 @@
  *   GET  /api/billing/cash?date=YYYY-MM-DD                                     kunlik kassa
  *  Faqat rahbar:
  *   PATCH /api/billing/students/:id/fee            { monthly_fee }
- *   POST /api/billing/students/:id/freeze          { days, reason }            muzlatish
+ *   POST /api/billing/students/:id/freeze          { days, reason }            muzlatish (eski ilova uchun; yangisi: /api/pause)
  *   POST /api/billing/students/:id/fix-end         { end_date, reason }        muddatni tuzatish
  *   GET  /api/billing/months | /month?m=YYYY-MM | /month.xlsx?m=YYYY-MM        oylik hisobot va arxiv
  *   GET|PATCH /api/billing/settings
@@ -25,8 +25,12 @@ const { endOfLocalDay, subscriptionInfo, accessEnd, DAY_MS } = require('../lib/s
 const D = require('../lib/dayStatus');
 const { emit } = require('../lib/events');
 const { build } = require('../lib/xlsx');
+const Pause = require('../lib/pause');
 
-const MonthReport = mongoose.models.MonthReport || mongoose.model('MonthReport', new mongoose.Schema({ month: { type: String, unique: true }, data: mongoose.Schema.Types.Mixed, closed_at: Date }, { timestamps: true }));
+const monthSchema = new mongoose.Schema({ month: { type: String, required: true }, data: mongoose.Schema.Types.Mixed, closed_at: Date }, { timestamps: true });
+monthSchema.index({ org: 1, month: 1 }, { unique: true });
+monthSchema.plugin(require('../lib/org').tenant);
+const MonthReport = mongoose.models.MonthReport || mongoose.model('MonthReport', monthSchema);
 
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { if (e.status) return res.status(e.status).json({ message: e.message }); console.error('billing xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
 const bad = (status, message) => Object.assign(new Error(message), { status });
@@ -36,7 +40,7 @@ const fmt = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '—');
 const som = (n) => `${Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/[\s,]/g, ' ')} so'm`;
 const METHODS = { cash: 'Naqd', card: 'Karta', transfer: "O'tkazma" };
 const PERIOD_KINDS = new Set(['period']);
-const SEL = 'full_name uid group_name status subscription_end_date extension_until extension_reason on_trial monthly_fee payments freezes extensions parent_chats createdAt ball';
+const SEL = 'full_name uid group_name status subscription_end_date extension_until extension_reason on_trial monthly_fee payments freezes pause extensions parent_chats createdAt ball';
 const live = (u) => (u.payments || []).filter((p) => !p.cancelled);
 /** Tushum qaysi oyga tegishli: yangi yozuvlarda davr boshi, eskilarida to'langan sana */
 const periodOf = (p) => p.period || (p.paid_at ? local(p.paid_at).slice(0, 7) : null);
@@ -71,15 +75,16 @@ function row(u) {
     suggest_start: suggestStart(u), period_days: billing().period_days,
     last_payment: last ? { start: local(last.start), paid_through: local(last.paid_through), amount: last.amount ?? null, method: last.method || null, paid_at: local(last.paid_at) } : null,
     can_cancel: !!newest && Date.now() - new Date(newest.recorded_at || 0) <= 24 * 3600 * 1000,
+    paused: Pause.isPaused(u) ? u.status : null, pause: Pause.view(u, { pay: true }), // status eski ilova uchun 'blocked' bo'lib qoladi
     history: [...(u.payments || [])].reverse().slice(0, 12).map((p) => ({ kind: p.kind, start: local(p.start), days: p.days || null, paid_through: local(p.paid_through), paid_at: local(p.paid_at), amount: p.amount ?? null, expected: p.expected ?? null, method: p.method || null, cancelled: !!p.cancelled, period: periodOf(p) })),
   };
 }
 
 const list = wrap(async (req, res) => {
-  const us = await User.find({ role: 'student' }).select(SEL).sort({ full_name: 1 }).lean();
+  const us = await User.find({ role: 'student', status: { $ne: 'archived' } }).select(SEL).sort({ full_name: 1 }).lean();
   const rows = us.map(row);
-  const c = (s) => rows.filter((r) => r.status === s).length;
-  res.status(200).json({ settings: billing(), rows, summary: { students: rows.length, paid: c('paid'), soon: c('soon'), late: c('late'), extended: c('extended'), blocked: c('blocked'), debt: rows.reduce((a, r) => a + r.debt, 0) } });
+  const c = (s) => rows.filter((r) => r.status === s && !r.paused).length;
+  res.status(200).json({ settings: billing(), rows, summary: { students: rows.length, paid: c('paid'), soon: c('soon'), late: c('late'), extended: c('extended'), blocked: c('blocked'), frozen: rows.filter((r) => r.paused === 'frozen').length, debt: rows.reduce((a, r) => a + r.debt, 0) } });
 });
 
 async function loadStudent(id) {
@@ -87,6 +92,11 @@ async function loadStudent(id) {
   const u = await User.findOne({ _id: id, role: 'student' });
   if (!u) throw bad(404, "O'quvchi topilmadi");
   return u;
+}
+/** Muzlatilgan yoki arxivdagi o'quvchiga to'lov, muhlat va sana kiritilmaydi: muddat qaytgan kundan hisoblanadi */
+function guardPaused(u) {
+  if (u.status === 'frozen') throw bad(409, "O'quvchi muzlatilgan. Avval «Qaytdi» bosiladi, keyin to'lov kiritiladi.");
+  if (u.status === 'archived') throw bad(409, "O'quvchi arxivda. Avval arxivdan qaytariladi.");
 }
 function guardDouble(u) {
   const last = [...live(u)].filter((p) => p.pid).sort((a, b) => new Date(b.recorded_at || 0) - new Date(a.recorded_at || 0))[0];
@@ -109,6 +119,7 @@ function receiptToTelegram(u, entry) {
  * Bir to'lov — bitta davr (1–31 kun), ustma-ust bo'lmaydi, bir oydan ortiq oldindan to'lanmaydi.
  */
 function applyPayment(u, b = {}) {
+  guardPaused(u);
   const today = D.tashkentNow().date;
   const days = Math.round(Number(b.days) || billing().period_days);
   if (days < 1 || days > 31) throw bad(400, "Kunlar soni 1 dan 31 gacha bo'lsin (bir to'lov — ko'pi bilan bir oy)");
@@ -177,6 +188,7 @@ const payDebt = wrap(async (req, res) => {
 /** Muhlat: pul olinmaydi, darslar shu kungacha ochiq. Ko'pi bilan 31 kun oldinga. */
 const extend = wrap(async (req, res) => {
   const u = await loadStudent(req.params.id), b = req.body || {};
+  guardPaused(u);
   const today = D.tashkentNow().date;
   if (!D.validDate(b.until) || b.until <= today || b.until > D.addDays(today, 31)) throw bad(400, "Muhlat sanasi ertadan boshlab 31 kungacha bo'lsin");
   const reason = String(b.reason || '').trim().slice(0, 140);
@@ -201,9 +213,12 @@ const cancel = wrap(async (req, res) => {
   if (last.kind !== 'debt') {
     // shu to'lovga bog'langan qarz to'lovlari ham bekor bo'ladi
     for (const p of u.payments) if (p.kind === 'debt' && p.for_pid === last.pid && !p.cancelled) { p.cancelled = true; p.cancelled_at = new Date(); }
-    if (last.prev_end !== undefined) u.subscription_end_date = last.prev_end || u.subscription_end_date;
-    if (last.prev_status) u.status = last.prev_status;
-    u.extension_until = last.prev_ext || null;
+    // to'lovdan keyin muzlatishdan qaytgan bo'lsa, surilgan kunlar saqlanadi
+    const moved = (u.freezes || []).filter((f) => f.counted && f.ended_at && new Date(f.ended_at) > new Date(last.recorded_at || 0)).reduce((s, f) => s + (f.days || 0), 0);
+    const shift = (d) => (d && moved ? new Date(new Date(d).getTime() + moved * DAY_MS) : d);
+    if (last.prev_end !== undefined) u.subscription_end_date = shift(last.prev_end) || u.subscription_end_date;
+    if (last.prev_status && !Pause.isPaused(u)) u.status = last.prev_status;
+    u.extension_until = shift(last.prev_ext) || null;
     if (last.on_time_bonus > 0) u.ball = Math.max(0, (Number(u.ball) || 0) - last.on_time_bonus);
     if (!hasPaid(u) && u.createdAt && Date.now() - new Date(u.createdAt) < 60 * DAY_MS) u.on_trial = true;
   }
@@ -220,26 +235,20 @@ const setFee = wrap(async (req, res) => {
   res.status(200).json({ ok: true, row: row(u.toObject()) });
 });
 
-/** Muzlatish: muddat (va muhlat) N kunga suriladi */
+/** Eski ilovadagi muzlatish: { days, reason } — bugundan (bugun kelgan bo'lsa ertadan) boshlab shuncha kun */
 const freeze = wrap(async (req, res) => {
-  const u = await loadStudent(req.params.id), b = req.body || {};
-  const days = Math.round(Number(b.days));
-  if (!(days >= 1 && days <= 60)) throw bad(400, "Muzlatish 1–60 kun bo'lsin");
-  const reason = String(b.reason || '').trim().slice(0, 140);
-  if (!reason) throw bad(400, 'Sababini yozing');
-  if (!u.subscription_end_date) throw bad(400, "To'lov muddati yo'q");
-  u.subscription_end_date = new Date(new Date(u.subscription_end_date).getTime() + days * DAY_MS);
-  if (u.extension_until) u.extension_until = new Date(new Date(u.extension_until).getTime() + days * DAY_MS);
-  u.freezes = [...(u.freezes || []), { from: new Date(), days, reason, by: req.user._id, at: new Date() }].slice(-30);
-  if (u.status === 'blocked') u.status = 'active';
-  await u.save();
-  await emit({ type: 'payment_extension', actor: req.user, student: u, notify: ['parents'], title: `${u.full_name}: obuna ${days} kunga muzlatildi`, body: `Sabab: ${reason}. Yangi muddat: ${fmt(local(u.subscription_end_date))}` });
-  res.status(200).json({ ok: true, message: `${days} kunga muzlatildi`, row: row(u.toObject()) });
+  if (!isId(req.params.id)) throw bad(404, "O'quvchi topilmadi");
+  const days = Math.round(Number(req.body && req.body.days)), i = await Pause.info(req.params.id);
+  if (!(days >= Pause.MIN_DAYS && days <= 60)) throw bad(400, `Muzlatish ${Pause.MIN_DAYS}–60 kun bo'lsin. Qisqa kasallik uchun jurnalda «Sababli» belgilang.`);
+  const from = i.min_from > i.today ? i.min_from : i.today;
+  const r = await Pause.freeze(req.params.id, { from, until: D.addDays(from, days), reason: (req.body || {}).reason }, req.user);
+  res.status(200).json({ ok: true, message: r.message, row: row((await loadStudent(req.params.id)).toObject()) });
 });
 
 /** Muddatni tuzatish (faqat rahbar, sabab majburiy) */
 const fixEnd = wrap(async (req, res) => {
   const u = await loadStudent(req.params.id), b = req.body || {};
+  guardPaused(u);
   const end = endOfLocalDay(b.end_date);
   if (!end) throw bad(400, "Sana noto'g'ri");
   const reason = String(b.reason || '').trim().slice(0, 140);
@@ -291,6 +300,7 @@ async function computeMonth(m) {
         methods: [...new Set([...periodPays, ...debtPays].map((p) => p.method || 'cash'))], by: [...new Set([...periodPays, ...debtPays].map((p) => (p.by ? String(p.by) : '')))] });
       continue;
     }
+    if (Pause.isPaused(u)) continue; // muzlatilgan va arxivdagidan to'lov kutilmaydi
     // to'lanmagan: muddati shu oyda (yoki oy boshidan muhlat ichida) tugagan va hali yopilmagan
     const end = accessEnd(u);
     if (!end || new Date(u.createdAt || 0) >= e) continue;

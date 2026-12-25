@@ -9,7 +9,7 @@ const User = require('../models/User');
 const G = require('../lib/groups');
 const { createStudentAccount, newParentCode, genPassword } = require('../lib/students');
 
-const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('hisob xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
+const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { if (e.status) return res.status(e.status).json({ message: e.message, ...(e.extra || {}) }); console.error('hisob xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
 const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
 const findStudent = async (id) => (isId(id) ? User.findOne({ _id: id, role: 'student' }) : null);
 

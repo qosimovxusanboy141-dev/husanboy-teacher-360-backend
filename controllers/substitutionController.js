@@ -8,6 +8,7 @@
 const Substitution = require('../models/Substitution');
 const User = require('../models/User');
 const D = require('../lib/dayStatus');
+const { ACTIVE } = require('../lib/pause');
 const G = require('../lib/groups');
 const { emit } = require('../lib/events');
 
@@ -42,7 +43,7 @@ const create = wrap(async (req, res) => {
   const regular = await User.find({ role: 'teacher', teacher_groups: b.group }).select('_id full_name').lean();
   const s = await Substitution.create({ group: b.group, from: b.from, to: b.to, teacher: t._id, teacher_name: t.full_name, regular_name: regular.map((x) => x.full_name).join(', '), reason: String(b.reason || '').trim().slice(0, 140), by: req.user._id, by_name: req.user.full_name || '' });
   const when = b.from === b.to ? `${fmt(b.from)} kuni` : `${fmt(b.from)}–${fmt(b.to)} kunlari`;
-  const studs = await User.find({ role: 'student', group_name: b.group, status: { $ne: 'blocked' } }).select('_id').lean();
+  const studs = await User.find({ role: 'student', group_name: b.group, status: ACTIVE }).select('_id').lean();
   const par = await User.find({ role: 'parent', children: { $in: studs.map((x) => x._id) } }).select('_id').lean();
   await emit({ type: 'substitute', severity: 'warn', actor: req.user, group: b.group, to: [...studs, ...par].map((x) => x._id), title: `${b.group}: ${when} darsni ${t.full_name} ustoz o'tadi`, body: s.reason ? `Sabab: ${s.reason}` : '' });
   await emit({ type: 'substitute', severity: 'warn', actor: req.user, group: b.group, to: [t._id, ...regular.map((x) => x._id)], title: `O'rinbosar: ${b.group}, ${when}`, body: `${t.full_name} ${regular.length ? `(${s.regular_name} o'rniga)` : ''}. Jurnal va doska shu kunlari ochiq.` });

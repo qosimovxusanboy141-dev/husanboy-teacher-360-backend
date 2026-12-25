@@ -14,6 +14,8 @@ const DayScore = require('../models/DayScore');
 const Attendance = require('../models/Attendance');
 const Message = require('../models/Message');
 const { emit } = require('../lib/events');
+const Pause = require('../lib/pause');
+const D = require('../lib/dayStatus');
 
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('parentRobo xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
 const TZ = 5 * 3600000;
@@ -62,8 +64,7 @@ const insights = wrap(async (req, res) => {
   ]);
   let kd = null; try { kd = ks && ks.data ? JSON.parse(ks.data) : null; } catch (e) { kd = null; }
   const day = s.course_day || s.current_day || 1; const L = levelOf(day);
-  const st = cs && cs.state && cs.state.st;
-  const streak = st && (st.last === dayStr(0) || st.last === dayStr(1)) ? Number(st.n) || 0 : 0;
+  const streak = Pause.streakOf(cs && cs.state && cs.state.st, s);
   const a = { present: 0, late: 0, absent: 0, excused: 0 };
   for (const r of att) if (a[r.status] != null) a[r.status]++;
   const todays = scores.filter((x) => x.date === dayStr(0));
@@ -75,7 +76,7 @@ const insights = wrap(async (req, res) => {
     attendance: { ...a, total: a.present + a.late + a.absent, last: att.slice(0, 10).map((r) => ({ date: r.date, status: r.status })) },
     weak: weakFrom(cs && cs.state, kd),
     kids: ks ? { done: ks.done || 0, day: ks.day || 1 } : null,
-    last_study_date: (cs && cs.last_study_date) || '',
+    last_study_date: D.iso(cs && cs.last_study_date), pause: Pause.view(s),
   });
 });
 

@@ -7,6 +7,7 @@
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const User = require('../models/User');
 const { subscriptionInfo, nextDueDate } = require('../lib/subscription');
+const P = require('../lib/pause');
 
 const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
 const TZ = 5 * 3600000;
@@ -16,13 +17,14 @@ const T = (s) => String(s ?? '').replace(/[ʻʼ`´]/g, (c) => (c === 'ʼ' ? '’
 const fmt = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : '—');
 
 function view(u) {
-  const s = subscriptionInfo(u);
+  const pz = P.view(u, { pay: true }), off = P.isPaused(u);
+  const s = off ? { ...subscriptionInfo({ ...u, status: 'active' }), state: 'paid', days_left: 99, grace_days_left: 0, extended: false } : subscriptionInfo(u); // muzlatilganda to'lov so'ralmaydi
   const pays = (u.payments || []).filter((p) => !p.cancelled).slice().reverse();
   const next = day(nextDueDate(u.subscription_end_date));
   const B = require('./billingController');
   return {
     debt: B.debtOf(u), extension_until: day(u.extension_until), extension_reason: u.extension_reason || '', on_trial: !!u.on_trial, extended: s.extended, access_until: day(s.end_date),
-    id: String(u._id), full_name: u.full_name, group: u.group_name || '', state: s.state, paid_until: day(s.end_date), next_due: next,
+    id: String(u._id), full_name: u.full_name, group: u.group_name || '', pause: pz, state: s.state, paid_until: day(s.end_date), next_due: next,
     days_left: s.days_left, grace_days_left: s.grace_days_left, monthly_fee: u.monthly_fee || null,
     history: pays.map((p) => ({ pid: p.pid || null, kind: p.kind || null, paid_at: day(p.paid_at), start: day(p.start), days: p.days || null, paid_through: day(p.paid_through), months: p.months || null, amount: p.amount ?? null, expected: p.expected ?? null, method: p.method || null })),
   };
@@ -30,7 +32,7 @@ function view(u) {
 
 const list = async (req, res) => {
   try {
-    const kids = await User.find({ _id: { $in: req.user.children || [] }, role: 'student' }).select('full_name group_name status subscription_end_date extension_until extension_reason on_trial monthly_fee payments').lean();
+    const kids = await User.find({ _id: { $in: req.user.children || [] }, role: 'student' }).select('full_name group_name status pause freezes subscription_end_date extension_until extension_reason on_trial monthly_fee payments').lean();
     res.status(200).json({ children: kids.map(view) });
   } catch (e) { console.error('parent payments xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); }
 };
@@ -43,6 +45,7 @@ const receipt = async (req, res) => {
     const p = u && (u.payments || []).find((x) => x.pid === String(pid) && !x.cancelled);
     if (!p) return res.status(404).json({ message: 'Chek topilmadi' });
     const by = p.by ? await User.findById(p.by).select('full_name').lean() : null;
+    const brand = await require('../lib/platform').brandName();
     const pdf = await PDFDocument.create(); pdf.setTitle('To‘lov cheki'); pdf.setCreator('Husanboy Teacher');
     const page = pdf.addPage([297.64, 420.94]); const { width: W, height: H } = page.getSize();
     const f = await pdf.embedFont(StandardFonts.Helvetica), fb = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -51,7 +54,7 @@ const receipt = async (req, res) => {
     const right = (s, y, o = {}) => txt(s, W - 24 - (o.bold ? fb : f).widthOfTextAtSize(T(s), o.size || 10), y, o);
     page.drawRectangle({ x: 0, y: H - 70, width: W, height: 70, color: g });
     txt('TO‘LOV CHEKI', 24, H - 32, { size: 15, bold: true, color: rgb(1, 1, 1) });
-    txt('Husanboy Teacher', 24, H - 52, { size: 9.5, color: rgb(0.85, 0.96, 0.89) });
+    txt(brand.length > 44 ? brand.slice(0, 44) + '…' : brand, 24, H - 52, { size: 9.5, color: rgb(0.85, 0.96, 0.89) });
     let y = H - 100;
     const row = (k, v, bold) => { txt(k, 24, y, { size: 9.5, color: mu }); right(v, y, { size: 10.5, bold }); y -= 22; page.drawLine({ start: { x: 24, y: y + 13 }, end: { x: W - 24, y: y + 13 }, thickness: 0.5, color: line }); };
     row('Chek raqami', String(p.pid || '').slice(-8).toUpperCase() || '—');

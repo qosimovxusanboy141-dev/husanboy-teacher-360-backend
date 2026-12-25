@@ -6,6 +6,7 @@
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const M = (n) => require(`../models/${n}`);
+const { MockResult, MockAudio } = require('../models/Mock');
 
 async function purgeUser(user) {
   const id = user._id;
@@ -27,6 +28,16 @@ async function purgeUser(user) {
     M('JournalLog').deleteMany({ student: id }),
     M('Event').deleteMany({ student: id }),
     M('Broadcast').updateMany({ to: id }, { $pull: { to: id, read: { user: id } } }),
+    M('VocabScore').deleteMany({ user: id }),
+    M('KidsScore').deleteMany({ user: id }),
+    MockResult.deleteMany({ user: id }),
+    MockAudio.deleteMany({ user: id }),
+    M('TaskSub').deleteMany({ user: id }),
+    M('Honor').deleteMany({ user: id }),
+    M('Post').deleteMany({ user: id }),
+    M('Post').updateMany({ 'reactions.u': id }, { $pull: { reactions: { u: id } } }),
+    M('Exam').updateMany({ 'attempts.user': id }, { $pull: { attempts: { user: id } } }),
+    ...(user.org === 'solo' && user.phone ? [M('BookLead').deleteMany({ phone: user.phone })] : []),
     User.updateMany({ children: id }, { $pull: { children: id } }),
   ]);
   await User.deleteOne({ _id: id });

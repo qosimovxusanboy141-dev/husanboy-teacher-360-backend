@@ -67,7 +67,7 @@ test('ustoz: o\'z guruhi davomati va uy vazifasi; boshqa guruhga ruxsat yo\'q; o
   const att = await t.call('GET', '/api/class/attendance', { token: tk });
   assert.deepEqual(att.data.attendance.map((a) => [a.student_id, a.status]), [[s1.user.id, 'late']]);
   const me1 = (await t.call('GET', '/api/staff/students', { token: tk })).data.students.find((x) => String(x.id) === s1.user.id);
-  assert.deepEqual(me1.attendance, { present: 1, total: 1, today: 'late' });
+  assert.deepEqual(me1.attendance, { present: 1, total: 1, today: 'late', month: { present: 0, late: 1, absent: 0, excused: 0 } });
   assert.equal(me1.streak, 0);
   const now = Date.now();
   const hw = { title: 'Unit 1', starts_at: new Date(now).toISOString(), ends_at: new Date(now + 864e5).toISOString() };

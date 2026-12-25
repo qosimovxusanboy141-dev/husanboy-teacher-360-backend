@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /** O'rinbosar ustoz: guruhni belgilangan kunlarda boshqa ustoz o'tadi (jurnal, doska, davomat tugmalari shu kunlari unga ochiladi). */
 const schema = new mongoose.Schema({
   group: { type: String, required: true },
@@ -14,4 +15,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 schema.index({ group: 1, from: 1, to: 1 });
 schema.index({ teacher: 1, to: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('Substitution', schema);

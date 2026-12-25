@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /** Qabul: yangi o'quvchi arizasi (lid) va uning yo'li — Yangi → Qo'ng'iroq → Sinov darsi → Keldi/Kelmadi → Yozildi/Yozilmadi */
 const STATUSES = ['new', 'called', 'trial', 'came', 'noshow', 'enrolled', 'lost'];
 const SOURCES = ['instagram', 'telegram', 'tanish', 'banner', 'boshqa'];
@@ -20,6 +21,7 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 schema.index({ createdAt: -1 });
 schema.index({ phone: 1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('Lead', schema);
 module.exports.STATUSES = STATUSES;
 module.exports.SOURCES = SOURCES;

@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
-const { publicUser } = require('./authController');
+const { publicUser, fullUser } = require('./authController');
 
 const PIN_ROLES = new Set(['admin', 'administrator']);
 const token = (id, extra = {}) => jwt.sign({ id, ...extra }, process.env.JWT_SECRET, { expiresIn: '30d' });
@@ -19,7 +19,7 @@ const pinOk = (p) => /^\d{4,6}$/.test(String(p || ''));
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('setup xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-const setupStatus = wrap(async (req, res) => res.status(200).json({ needed: !(await User.exists({ role: 'admin' })), allow_register: process.env.ALLOW_SELF_REGISTER === '1' }));
+const setupStatus = wrap(async (req, res) => res.status(200).json({ needed: !(await User.exists({ role: 'admin' })), allow_register: process.env.ALLOW_SELF_REGISTER === '1', web: require('../lib/webApp').present(), site: String(process.env.PUBLIC_URL || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '') })); // web — saytdagi ilova joylanganmi (profildagi QR skaner shunda chiqadi), site — ekranda yoziladigan manzil
 
 const setup = wrap(async (req, res) => {
   if (await User.exists({ role: 'admin' })) return res.status(410).json({ message: 'Rahbar hisobi allaqachon yaratilgan' });
@@ -31,12 +31,12 @@ const setup = wrap(async (req, res) => {
   if (!full_name || password.length < 8) return res.status(400).json({ message: 'Ism va kamida 8 belgili parol kerak' });
   const phone = b.phone ? User.normPhone(b.phone) : null;
   if (b.phone && !phone) return res.status(400).json({ message: "Telefon raqam noto'g'ri" });
-  const u = await User.create({ full_name, password_hash: await bcrypt.hash(password, 10), role: 'admin', ...(phone ? { phone } : {}) });
+  const u = await User.create({ full_name, password_hash: await bcrypt.hash(password, 10), role: 'admin', owner: true, ...(phone ? { phone } : {}) }); // tizimning birinchi rahbari — egasi
   res.status(201).json({ token: token(u._id, { pin: false }), user: { ...publicUser(u), pin_set: false }, pin_required: true });
 });
 
 const me = wrap(async (req, res) => {
-  res.status(200).json({ user: { ...publicUser(req.user), pin_set: !!req.user.pin_hash, pin_ok: req.tokenClaims ? req.tokenClaims.pin === true : false } });
+  res.status(200).json({ user: { ...(await fullUser(req.user)), pin_set: !!req.user.pin_hash, pin_ok: req.tokenClaims ? req.tokenClaims.pin === true : false } });
 });
 
 const pinSet = wrap(async (req, res) => {
@@ -66,7 +66,7 @@ const pinVerify = wrap(async (req, res) => {
     return res.status(401).json({ message: u.pin_lock_until && u.pin_lock_until > new Date() ? "5 marta xato. 15 daqiqaga bloklandi" : `PIN noto'g'ri (${5 - u.pin_fail} ta urinish qoldi)` });
   }
   u.pin_fail = 0; u.pin_lock_until = null; await u.save();
-  res.status(200).json({ token: token(u._id, { pin: true }), user: publicUser(u) });
+  res.status(200).json({ token: token(u._id, { pin: true }), user: await fullUser(u) });
 });
 
 /** POST /api/auth/profile { full_name } — xodim (rahbar, administrator, ustoz) o'z ismini o'zgartiradi */

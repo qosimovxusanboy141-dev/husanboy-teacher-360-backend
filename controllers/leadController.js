@@ -13,7 +13,7 @@ const G = require('../lib/groups');
 const { LEVELS } = require('../config/curriculum');
 const { emit } = require('../lib/events');
 
-const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('leads xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
+const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { if (e.status) return res.status(e.status).json({ message: e.message, ...(e.extra || {}) }); console.error('leads xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
 const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
 const TZ = 5 * 3600e3;
 const NEXT = { new: ['called', 'trial', 'lost'], called: ['trial', 'lost', 'new'], trial: ['came', 'noshow', 'lost'], came: ['enrolled', 'lost'], noshow: ['trial', 'called', 'lost'], lost: ['new'], enrolled: [] };

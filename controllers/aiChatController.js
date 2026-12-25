@@ -82,13 +82,13 @@ async function callGroq({ system, messages, apiKey, fetchFn }) {
 
 async function callGemini({ system, messages, apiKey, fetchFn }) {
   const conv = messages.map((m) => `${m.role === 'assistant' ? 'Coach' : 'Student'}: ${m.content}`).join('\n');
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
   const r = await fetchFn(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: `${system}\n\nConversation:\n${conv}\n\nRespond ONLY with JSON:` }] }],
-      generationConfig: { temperature: 0.7, maxOutputTokens: 320, responseMimeType: 'application/json' },
+      generationConfig: { maxOutputTokens: 1024, responseMimeType: 'application/json' },
     }),
   });
   if (!r.ok) throw new Error(`Gemini HTTP ${r.status}`);

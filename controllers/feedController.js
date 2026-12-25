@@ -2,13 +2,14 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const Post = require('../models/Post');
 const { candidates } = require('../lib/feed');
+const { publicName } = require('../lib/publicName');
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => { console.error('feed xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); });
 const REACT = ['clap', 'fire', 'star', 'heart'];
 const view = (p, me) => {
   const counts = Object.fromEntries(REACT.map((r) => [r, 0]));
   let mine = null;
   for (const x of p.reactions || []) { if (counts[x.r] != null) counts[x.r]++; if (String(x.u) === String(me)) mine = x.r; }
-  return { id: String(p._id), key: p.key, user_id: String(p.user), name: p.user_name, group: p.group_name, track: p.track, kind: p.kind, title: p.title, sub: p.sub, value: p.value, unit: p.unit, level: p.level, at: p.at, stats: (p.stats || []).slice(0, 4), created: p.createdAt, counts, mine, hidden: !!p.hidden };
+  return { id: String(p._id), key: p.key, user_id: String(p.user), name: p.user_name, group: p.group_name, track: p.track, kind: p.kind, title: p.title, sub: p.sub, value: p.value, unit: p.unit, level: p.level, at: p.at, stats: (p.stats || []).slice(0, 5), created: p.createdAt, counts, mine, hidden: !!p.hidden };
 };
 
 /** Lenta: hamma rollar ko'radi (yashirilgan va ota-ona o'chirganlar ko'rinmaydi) */
@@ -17,7 +18,7 @@ const list = wrap(async (req, res) => {
   if (req.query.before && !Number.isNaN(Date.parse(req.query.before))) q.createdAt = { $lt: new Date(req.query.before) };
   if (req.query.mine === '1' && req.user.role === 'student') { q.user = req.user._id; delete q.hidden; }
   const rows = await Post.find(q).sort({ createdAt: -1 }).limit(40).lean();
-  const off = new Set((await User.find({ _id: { $in: [...new Set(rows.map((r) => String(r.user)))] }, $or: [{ share_off: true }, { status: 'blocked' }] }).select('_id').lean()).map((u) => String(u._id)));
+  const off = new Set((await User.find({ _id: { $in: [...new Set(rows.map((r) => String(r.user)))] }, $or: [{ share_off: true }, { status: { $in: ['blocked', 'archived'] } }] }).select('_id').lean()).map((u) => String(u._id)));
   const items = rows.filter((r) => req.query.mine === '1' || !off.has(String(r.user))).slice(0, 20);
   res.status(200).json({ items: items.map((p) => view(p, req.user._id)), more: rows.length >= 20 ? items[items.length - 1]?.createdAt : null });
 });
@@ -37,7 +38,7 @@ const share = wrap(async (req, res) => {
   const day = new Date(Date.now() - 864e5);
   if ((await Post.countDocuments({ user: req.user._id, createdAt: { $gte: day } })) >= 5) return res.status(429).json({ message: 'Bir kunda 5 tagacha ulashish mumkin' });
   try {
-    const p = await Post.create({ ...c, user: req.user._id, user_name: req.user.full_name, group_name: req.user.group_name || '' });
+    const p = await Post.create({ ...c, user: req.user._id, user_name: publicName(req.user.full_name), group_name: req.user.group_name || '' });
     res.status(201).json({ item: view(p.toObject(), req.user._id) });
   } catch (e) { if (e && e.code === 11000) return res.status(409).json({ message: 'Allaqachon ulashilgan' }); throw e; }
 });

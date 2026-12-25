@@ -12,6 +12,7 @@ const CourseState = require('../models/CourseState');
 const KidsState = require('../models/KidsState');
 const G = require('../lib/groups');
 const D = require('../lib/dayStatus');
+const P = require('../lib/pause');
 const TestState = require('../models/TestState');
 const { summarizeTests } = require('../lib/testMerge');
 
@@ -32,8 +33,8 @@ const statusTable = wrap(async (req, res) => {
   const now = D.tashkentNow();
   const groups = await G.listGroups();
   const gByName = new Map(groups.map((g) => [g.name, g]));
-  const students = await User.find({ role: 'student', status: { $ne: 'blocked' } })
-    .select('full_name group_name excused_dates createdAt status program').lean();
+  const students = await User.find({ role: 'student', status: P.ACTIVE })
+    .select('full_name group_name excused_dates createdAt status program pause freezes').lean();
   const states = await CourseState.find({ user: { $in: students.map((s) => s._id) } }).select('user state.pts state.d').lean();
   const stateBy = new Map(states.map((c) => [String(c.user), c.state]));
   // Kids 200 kun o'quvchilari: kun tugatilgan sanalar Kids holatidan (log: mahalliy kun raqami -> tugatilgan kunlar soni)
@@ -61,7 +62,7 @@ const statusTable = wrap(async (req, res) => {
     const name = s.group_name || '';
     const b = ensure(name);
     const joined = s.createdAt ? D.tashkentNow(new Date(s.createdAt)).date : null;
-    const st = D.studentStatus({ group: b.g, state: stateBy.get(String(s._id)), excused_dates: s.excused_dates, today: now.date, hour: now.hour, joined });
+    const st = D.studentStatus({ group: b.g, state: stateBy.get(String(s._id)), excused_dates: P.excusedDates(s), today: now.date, hour: now.hour, joined });
     b.students.push({ id: String(s._id), full_name: s.full_name, ...st, tests: testBy.get(String(s._id)) || { vocab_passed: 0, grammar_passed: 0, last_day: 0 } });
   }
 

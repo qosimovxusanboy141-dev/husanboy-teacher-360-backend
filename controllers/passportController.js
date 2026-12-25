@@ -17,6 +17,7 @@ const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avg
 // Standart PDF shrifti (WinAnsi) uchun: o'zbekcha belgilarni mos belgilarga almashtiramiz
 const T = (s) => String(s ?? '').replace(/[ʻʼ`´]/g, (c) => (c === 'ʼ' ? '’' : '‘')).replace(/[^\x20-\x7E\u00A0-\u00FF‘’“”–—…•«»]/g, '?');
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
+const { attPct } = require('../lib/attendance');
 const fmtD = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 
 async function data(stu) {
@@ -55,7 +56,7 @@ async function render(stu, x) {
   txt(name, M, H - 80, { size: 26, bold: true, color: C.w });
   const lvl = stu.program === 'kids' ? 'Bolalar kursi' : `${['A1', 'A2', 'B1', 'B2'][Math.min(3, Math.floor(((stu.current_day || 1) - 1) / 90))]} daraja`;
   txt(`${stu.group_name || 'Guruhsiz'}  •  ${lvl}  •  ${stu.program === 'kids' ? 200 : 360} kunlik kurs`, M, H - 102, { size: 11, color: rgb(0.88, 0.97, 0.91) });
-  const brand = 'Husanboy Teacher'; txt(brand, W - M - tw(brand, 12, true), H - 48, { size: 12, bold: true, color: C.w });
+  const full = await require('../lib/platform').brandName(), brand = full.length > 26 ? full.slice(0, 26) + '…' : full; txt(brand, W - M - tw(brand, 12, true), H - 48, { size: 12, bold: true, color: C.w });
   // ma'lumotlar qatori
   let y = H - 150;
   const info = [['Boshlagan sana', fmtD(x.joined)], ['Kurs kuni', String(stu.current_day || 1)], ['Ustoz', x.teachers.join(', ') || '—'], ['Pasport sanasi', fmtD(x.today)]];
@@ -63,8 +64,8 @@ async function render(stu, x) {
   info.forEach(([k, v], i) => { txt(k, M + i * cw, y, { size: 8.5, color: C.mu }); txt(v.length > 22 ? v.slice(0, 22) + '…' : v, M + i * cw, y - 14, { size: 11, bold: true }); });
   // ko'rsatkichlar
   y -= 50;
-  const a = x.r.att, marked = a.present + a.late + a.excused + a.absent;
-  const kpis = [['Davomat', pct(a.present + a.late, marked), '%'], ['Kunlik dars', pct(x.r.done, x.r.lessonDays), '%'], ["O'rtacha ball", x.r.score, ''], ['Kitob mashqlari', x.r.book ? x.r.book.pct : null, '%']];
+  const a = x.r.att;
+  const kpis = [['Davomat', attPct(a), '%'], ['Kunlik dars', pct(x.r.done, x.r.lessonDays), '%'], ["O'rtacha ball", x.r.score, ''], ['Kitob mashqlari', x.r.book ? x.r.book.pct : null, '%']];
   const kw = (W - 2 * M - 3 * 10) / 4;
   kpis.forEach(([k, v, u], i) => {
     const X = M + i * (kw + 10); box(X, y - 62, kw, 66, C.bg, C.line);
@@ -86,8 +87,8 @@ async function render(stu, x) {
   box(M, y - 6, W - 2 * M, 20, C.gl); cols.forEach(([h, X]) => txt(h, X + 6, y, { size: 9, bold: true, color: C.g }));
   if (!x.months.length) { y -= 22; txt("Hali davomat yozuvi yo'q.", M + 6, y, { size: 9.5, color: C.mu }); }
   for (const [k, m] of x.months) {
-    y -= 20; const all = m.present + m.late + m.excused + m.absent;
-    const v = [`${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`, m.present, m.late, m.excused, m.absent, `${pct(m.present + m.late, all) ?? 0}%`];
+    y -= 20; const p = attPct(m);
+    const v = [`${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`, m.present, m.late, m.excused, m.absent, p === null ? '—' : `${p}%`];
     cols.forEach(([, X], i) => txt(String(v[i]), X + 6, y, { size: 9.5, color: i === 4 && m.absent ? C.bad : C.ink }));
     page.drawLine({ start: { x: M, y: y - 6 }, end: { x: W - M, y: y - 6 }, thickness: 0.5, color: C.line });
   }

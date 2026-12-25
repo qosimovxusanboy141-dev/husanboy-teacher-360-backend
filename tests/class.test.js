@@ -42,7 +42,7 @@ test('bloklangan o\'quvchi sinf ma\'lumotlarini ola olmaydi', async () => {
   await User.updateOne({ full_name: 'Chet Guruh' }, { $set: { status: 'active' } });
 });
 
-test('davomat: admin belgilaydi, o\'z guruhi ko\'radi, o\'quvchi belgilay olmaydi', async () => {
+test('davomat: admin belgilaydi, o\'quvchi faqat o\'zinikini ko\'radi, o\'quvchi belgilay olmaydi', async () => {
   const body = { student_id: a.user.id, date: today, status: 'present' };
   assert.equal((await t.call('PUT', '/api/class/attendance', { token: a.token, body })).status, 403);
   assert.equal((await t.call('PUT', '/api/class/attendance', { token: admin, body })).status, 200);
@@ -50,7 +50,9 @@ test('davomat: admin belgilaydi, o\'z guruhi ko\'radi, o\'quvchi belgilay olmayd
   assert.equal((await t.call('PUT', '/api/class/attendance', { token: admin, body: { ...body, status: 'x' } })).status, 400);
   assert.equal((await t.call('PUT', '/api/class/attendance', { token: admin, body: { ...body, date: '2026-1-1' } })).status, 400);
   await t.call('PUT', '/api/class/attendance', { token: admin, body: { student_id: c.user.id, date: today, status: 'present' } });
-  const mine = await t.call('GET', '/api/class/attendance', { token: b.token });
+  // maxfiylik: o'quvchi faqat O'Z davomatini oladi, guruhdoshinikini emas
+  assert.equal((await t.call('GET', '/api/class/attendance', { token: b.token })).data.attendance.length, 0);
+  const mine = await t.call('GET', '/api/class/attendance', { token: a.token });
   assert.equal(mine.data.attendance.length, 1);
   assert.equal(mine.data.attendance[0].status, 'absent');
   assert.equal(mine.data.attendance[0].student_id, a.user.id);
@@ -158,6 +160,7 @@ test('natijalar jadvali: hamma raqamlar ochiq, to\'lov faqat adminga', async () 
   assert.equal(me.accuracy, 80);
   assert.equal(me.group_name, '1-guruh');
   assert.equal(typeof me.course_percent, 'number');
+  assert.ok(st.data.students.filter((s) => s.full_name !== 'Ali Valiyev').every((s) => s.accuracy === null && s.attendance === null));
   const ad = await t.call('GET', '/api/class/table', { token: admin });
   assert.equal(ad.data.students[0].payment.state.length > 0, true);
   assert.equal((await t.call('GET', '/api/class/table')).status, 401);

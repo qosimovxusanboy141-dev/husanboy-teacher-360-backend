@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /**
  * 360 kunlik Enzo Academy kursi: o'quvchi progressi (telefondan sinxronlanadi).
@@ -22,4 +23,5 @@ const schema = new mongoose.Schema(
   { timestamps: true, minimize: false }
 );
 
+schema.plugin(tenant);
 module.exports = mongoose.model('CourseState', schema);

@@ -9,6 +9,7 @@ const BookHomework = require('../models/BookHomework');
 const BookScore = require('../models/BookScore');
 const User = require('../models/User');
 const D = require('../lib/dayStatus');
+const P = require('../lib/pause');
 const { emit } = require('../lib/events');
 
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('bookhw xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
@@ -27,7 +28,7 @@ const create = wrap(async (req, res) => {
   const due = D.validDate(b.due) && b.due >= today && b.due <= D.addDays(today, 30) ? b.due : D.addDays(today, 2);
   const title = String(b.title || '').slice(0, 120);
   const hw = await BookHomework.create({ group: b.group, level: b.level, unit: b.unit, day: b.day, ex_ids: ex, title, due, by: req.user._id, by_name: req.user.full_name || '' });
-  const studs = await User.find({ role: 'student', group_name: b.group, status: { $ne: 'blocked' } }).select('_id').lean();
+  const studs = await User.find({ role: 'student', group_name: b.group, status: P.ACTIVE }).select('_id').lean();
   await emit({ type: 'homework', actor: req.user, group: b.group, to: studs.map((s) => s._id), title: `Kitobdan uy vazifasi: ${b.level} · Unit ${b.unit} · ${b.day}-kun`, body: `${ex.length} ta mashq. Muddat: ${fmt(due)}${title ? `. ${title}` : ''}`, data: { bookhw: String(hw._id) } });
   res.status(201).json({ ok: true, id: String(hw._id), to: studs.length });
 });
@@ -35,16 +36,17 @@ const create = wrap(async (req, res) => {
 const list = wrap(async (req, res) => {
   const u = req.user;
   if (u.role === 'student') {
-    const rows = await BookHomework.find({ group: u.group_name || '__' }).sort({ createdAt: -1 }).limit(30).lean();
+    const off = P.ranges(u), rows = (await BookHomework.find({ group: u.group_name || '__' }).sort({ createdAt: -1 }).limit(30).lean()).filter((h) => !P.inRanges(off, h.due) || (h.done || []).some((x) => String(x.user) === String(u._id)));
     return res.status(200).json({ today: D.tashkentNow().date, homework: rows.map((h) => { const m = (h.done || []).find((x) => String(x.user) === String(u._id)); return { id: String(h._id), level: h.level, unit: h.unit, day: h.day, ex_ids: h.ex_ids, title: h.title, due: h.due, by: h.by_name, at: h.createdAt, result: m ? { correct: m.correct, total: m.total, pct: m.pct, at: m.at } : null }; }) });
   }
   if (!staff(u)) return res.status(403).json({ message: "Ruxsat yo'q" });
   const q = u.role === 'admin' ? {} : { group: { $in: u.teacher_groups || [] } };
   const rows = await BookHomework.find(q).sort({ createdAt: -1 }).limit(40).lean();
   const groups = [...new Set(rows.map((h) => h.group))];
-  const studs = await User.find({ role: 'student', group_name: { $in: groups }, status: { $ne: 'blocked' } }).select('full_name group_name').lean();
+  const studs = await User.find({ role: 'student', group_name: { $in: groups }, status: P.ACTIVE }).select('full_name group_name status pause freezes').lean();
   res.status(200).json({ homework: rows.map((h) => {
-    const gs = studs.filter((s) => s.group_name === h.group); const doneIds = new Set((h.done || []).map((x) => String(x.user)));
+    const doneIds = new Set((h.done || []).map((x) => String(x.user)));
+    const gs = studs.filter((s) => s.group_name === h.group && (doneIds.has(String(s._id)) || !P.inRanges(P.ranges(s), h.due))); // muddati muzlatilgan kunga tushgan bo'lsa talab qilinmaydi
     const pcts = (h.done || []).map((x) => x.pct);
     return { id: String(h._id), group: h.group, level: h.level, unit: h.unit, day: h.day, ex_count: h.ex_ids.length, title: h.title, due: h.due, by: h.by_name, at: h.createdAt,
       total: gs.length, done: doneIds.size, avg: pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null,

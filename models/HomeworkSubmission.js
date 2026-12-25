@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /** Bitta o'quvchining bitta vazifasi: (homework, user) noyob — jarima/mukofot ikki marta berilmasligi shu indeksga tayanadi. */
 const schema = new mongoose.Schema(
@@ -15,4 +16,5 @@ const schema = new mongoose.Schema(
 schema.index({ homework: 1, user: 1 }, { unique: true });
 schema.index({ user: 1 });
 
+schema.plugin(tenant);
 module.exports = mongoose.model('HomeworkSubmission', schema);

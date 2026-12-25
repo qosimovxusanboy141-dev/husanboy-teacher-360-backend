@@ -71,3 +71,12 @@ test('mock natijalari (mk) ikki qurilmadan birlashadi, zaif mavzular hisoblanadi
   assert.equal(s.phrases_learned, 1);
   assert.equal(mockSummary({}).attempts, 0);
 });
+
+test("mashqlar tartibi versiyasi boshqa bo'lsa belgilar aralashmaydi", () => {
+  const { mergeState } = require('../lib/courseMerge');
+  const m = mergeState({ u: 3, d: { 2: { c: 1, s: { 0: 1, 5: 1 } }, 3: { s: { 0: 1, 1: 1, 2: 1 } }, 4: { s: { 0: 1 } } } }, { u: 3, sv: 9, d: { 2: { c: 1, s: { 1: 1 } }, 3: { s: { 0: 1, 7: 1 } } } });
+  assert.deepEqual(m.d[3].s, { 0: 1, 7: 1 }); assert.equal(m.d[2].c, 1); assert.deepEqual(m.d[4].s, { 0: 1 }); assert.equal(m.sv, 9);
+  const k = mergeState(m, { u: 3, sv: 9, d: { 3: { s: { 2: 1 } } } });
+  assert.deepEqual(k.d[3].s, { 0: 1, 7: 1, 2: 1 });
+  assert.equal(mergeState(m, { u: 3, d: {} }).sv, undefined);
+});

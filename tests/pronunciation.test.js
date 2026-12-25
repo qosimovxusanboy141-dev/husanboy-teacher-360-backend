@@ -13,7 +13,7 @@ before(async () => {
   t = await setup();
   s = await t.makeStudent('Talaffuz Bola');
   fake = await startFakeGemini({
-    responder: () => mode.fail ? { status: 500 } : mode.raw !== undefined ? { status: 200, raw: mode.raw }
+    responder: () => mode.gone && mode.gone-- > 0 ? { status: 404 } : mode.fail ? { status: 500 } : mode.raw !== undefined ? { status: 200, raw: mode.raw }
       : { status: 200, json: { heard: mode.heard, ai_score: mode.ai_score, feedback_uz: 'Barakalla!', tip_uz: 'p tovushini aniq ayting' } },
   });
   process.env.GEMINI_BASE_URL = fake.url;
@@ -36,7 +36,7 @@ test('to\'g\'ri talaffuz -> yuqori ball, saqlanadi, best_score qaytadi', async (
   assert.equal(r.data.transcript, 'apple');
   assert.equal(r.data.feedback, 'Barakalla!');
   assert.equal(r.data.best_score, 96);
-  assert.equal(fake.calls.generates.at(-1).model, process.env.GEMINI_MODEL || 'gemini-2.5-flash');
+  assert.equal(fake.calls.generates.at(-1).model, process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite');
   const saved = await PronunciationAttempt.find({ word: 'apple' }).lean();
   assert.equal(saved.length, 1);
   assert.equal(saved[0].score, 96);
@@ -50,6 +50,12 @@ test('boshqa so\'z eshitilsa ball past; best_score eng yuqorini saqlaydi', async
   assert.equal(r.data.best_score, 96);
   const h = await t.call('GET', '/api/student/pronunciation/history?word=apple', { token: s.token });
   assert.equal(h.data.attempts.length, 2);
+});
+
+test("Google eski modelni o'chirgan bo'lsa (404), keyingi model bilan ishlaydi", async () => {
+  mode = { heard: 'apple', ai_score: 90, gone: 1 };
+  const r = await t.call('POST', '/api/student/pronunciation', { token: s.token, body: body() });
+  assert.equal(r.status, 200); assert.equal(fake.calls.generates.at(-1).model, 'gemini-3.8-flash');
 });
 
 test('hech narsa eshitilmasa ball 0', async () => {

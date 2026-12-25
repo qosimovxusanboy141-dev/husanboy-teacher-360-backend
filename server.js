@@ -20,6 +20,7 @@ const app = express();
 
 // Render/Railway kabi proxy ortida to'g'ri IP uchun
 app.set('trust proxy', 1);
+app.use(require('./lib/forward').realIp);
 app.disable('x-powered-by');
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); next(); });
 
@@ -78,7 +79,18 @@ app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/schedule', require('./routes/scheduleRoutes'));
 app.use('/api/bookhw', require('./routes/bookHomeworkRoutes'));
 app.use('/api/exams', require('./routes/examRoutes'));
+app.use('/api/mocks', require('./routes/mockRoutes'));
 app.use('/api/billing', require('./routes/billingRoutes'));
+app.use('/api/pause', require('./routes/pauseRoutes'));
+app.use('/api/owner', require('./routes/ownerRoutes'));
+app.use('/api/org', require('./routes/orgRoutes'));
+app.use('/api/solo', require('./routes/soloRoutes'));
+app.use('/api/pay', require('./routes/payRoutes'));
+app.get('/pay/:token', require('./controllers/payController').page);
+app.get('/api/public/info', require('./controllers/publicController').info);
+app.post('/api/public/request', rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { message: "Ko'p ariza yuborildi. Keyinroq urinib ko'ring." } }), require('./controllers/publicController').request);
+app.get('/api/public/kitob', require('./controllers/publicController').kitob);
+app.post('/api/public/kitob', rateLimit({ windowMs: 60 * 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false, message: { message: "Ko'p urinish bo'ldi. Keyinroq urinib ko'ring." } }), require('./controllers/publicController').kitobSave);
 app.use('/api/shifts', require('./routes/shiftRoutes'));
 app.use('/api/subs', require('./routes/substitutionRoutes'));
 app.use('/api/leads', require('./routes/leadRoutes'));
@@ -88,9 +100,19 @@ app.use('/api/honors', require('./routes/honorRoutes'));
 app.use('/api/feed', require('./routes/feedRoutes'));
 app.use('/api/live', require('./routes/liveRoutes'));
 app.use('/api/tasks', require('./routes/taskRoutes'));
+// Saytdagi ilova (/app/) va QR havolalari: /k/<kalit> — bir martalik kirish, /q/<kod> — kompyuter ekranidagi kod
+require('./lib/webApp').mount(app);
+app.get('/k/:key', (req, res) => res.redirect(302, `/app/#k=${encodeURIComponent(req.params.key)}`));
+app.get('/q/:code', (req, res) => res.redirect(302, `/app/#q=${encodeURIComponent(req.params.code)}`));
+
 app.get('/api/passport/:id', require('./middleware/auth').protect, require('./controllers/passportController').passport);
 
-app.get('/', (req, res) => res.json({ status: 'ok', message: 'Kids English Backend ishlayapti' }));
+// Sayt (public/site): bosh sahifa, kitoblar, arizalar. Papka bo'lmasa — oddiy "ishlayapti" javobi.
+const siteDir = require('path').resolve(process.env.SITE_DIR || require('path').join(pagesDir, 'site'));
+// Kitoblarga bosilgan QR shu manzilni ochadi: O'ZGARTIRILMAYDI
+app.get('/kitob', (req, res, next) => (req.path === '/kitob' ? res.set('Cache-Control', 'public, max-age=300').sendFile(require('path').join(siteDir, 'kitob.html'), (e) => e && !res.headersSent && next()) : res.redirect(301, '/kitob')));
+app.use(express.static(siteDir, { index: 'index.html', dotfiles: 'ignore', setHeaders: (r, p) => r.setHeader('Cache-Control', /\.(html|xml|txt)$/.test(p) ? 'public, max-age=300' : 'public, max-age=86400') }));
+app.get('/', (req, res) => res.json({ status: 'ok', message: 'Husanboy Teacher serveri ishlayapti' }));
 
 app.use((req, res) => res.status(404).json({ message: 'Marshrut topilmadi' }));
 
@@ -105,20 +127,21 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 
-if (require.main === module) {
-  connectDB().then(() => {
-    app.listen(PORT, () => console.log(`Server ${PORT}-portda ishga tushdi`));
-    require('./lib/uid').ensureUids().then((n) => { if (n) console.log(`ID raqam berildi: ${n} ta`); }).catch((e) => console.error('ID raqamlar:', e.message));
-    const lb = () => require('./lib/billing').loadBilling().catch(() => {});
-    lb(); setInterval(lb, 5 * 60 * 1000).unref();
-    // Ustoz davomati: kelmagan ustoz haqida ogohlantirish va unutilgan darsni avtomatik yopish
-    setInterval(() => require('./controllers/shiftController').shiftTick().catch((e) => console.error('ustoz davomati:', e.message)), 5 * 60 * 1000).unref();
-    // Ichki taymer (server uyg'oq bo'lsa). Uxlab qolsa — tashqi cron /api/telegram/cron ni chaqiradi.
-    // Ogohlantirish qoidalari (risk, to'lov, jurnal) — har 15 daqiqada (uxlasa: tashqi cron yoki birinchi so'rovda)
-    setInterval(() => require('./lib/eventRules').runRules().catch((e) => console.error('qoidalar:', e.message)), 15 * 60 * 1000).unref();
-    setInterval(() => require('./lib/reports').runReports().catch((e) => console.error('hisobotlar:', e.message)), 10 * 60 * 1000).unref();
-    setInterval(() => require('./controllers/liveController').liveTick().catch((e) => console.error('onlayn:', e.message)), 5 * 60 * 1000).unref();
-    setInterval(() => require('./controllers/taskController').taskTick().catch((e) => console.error('vazifalar:', e.message)), 10 * 60 * 1000).unref();
+if (require.main === module && process.env.FORWARD_TO) {
+  require('./lib/forward').forward(process.env.FORWARD_TO, PORT);
+  console.log(`Yangi serverga o'tkazilmoqda: ${process.env.FORWARD_TO}`);
+} else if (require.main === module) {
+  connectDB().then(async () => {
+    // Markazlar: 1-markaz yozuvi, eski ma'lumotlarga markaz belgisi, indekslar (takror ishlasa zarar yo'q)
+    await require('./lib/platform').boot().then((n) => { if (n) console.log(`1-markazga biriktirildi: ${n} ta yozuv`); }).catch((e) => console.error('markazlar:', e.message));
+    // BIND_HOST=127.0.0.1 — o'z serverimizda faqat nginx orqali kiriladi (Render'da yozilmaydi)
+    const srv = app.listen(PORT, process.env.BIND_HOST || undefined, () => console.log(`Server ${PORT}-portda ishga tushdi`));
+    process.on('SIGTERM', () => { srv.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); }); // qayta ishga tushganda boshlangan so'rovlar tugab oladi
+    require('./lib/org').all(() => require('./lib/uid').ensureUids()).then((n) => { if (n) console.log(`ID raqam berildi: ${n} ta`); }).catch((e) => console.error('ID raqamlar:', e.message));
+    const load = () => { require('./lib/billing').loadBilling().catch(() => {}); require('./lib/platform').loadPlatform().catch(() => {}); };
+    load(); setInterval(load, 5 * 60 * 1000).unref();
+    // Ichki taymerlar (server uyg'oq bo'lsa). Uxlab qolsa — tashqi cron /api/telegram/cron ni chaqiradi.
+    require('./lib/ticks').start();
     if (process.env.TELEGRAM_BOT_TOKEN) {
       const bot = require('./routes/telegramRoutes').buildBot();
       setInterval(() => bot.runCheck().catch((e) => console.error('telegram taymer:', e.message)), 10 * 60 * 1000).unref();

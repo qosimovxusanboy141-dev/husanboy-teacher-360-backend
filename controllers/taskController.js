@@ -8,6 +8,7 @@ const StaffTask = require('../models/StaffTask');
 const DayScore = require('../models/DayScore');
 const VocabScore = require('../models/VocabScore');
 const { emit } = require('../lib/events');
+const P = require('../lib/pause');
 
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => { console.error('task xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); });
 const isId = (x) => mongoose.isValidObjectId(x);
@@ -21,10 +22,13 @@ function parseVoice(v, sec) { if (!v) return null; const m = VOICE_RE.exec(Strin
 const staff = (u) => u.role === 'teacher' || u.role === 'admin';
 const canGroup = (u, g) => u.role === 'admin' || (u.role === 'teacher' && (u.teacher_groups || []).includes(g));
 
+/** Topshirish muddati o'quvchining muzlatilgan kuniga tushsa, bu vazifa undan talab qilinmaydi */
+const dueDay = (d) => new Date(new Date(d).getTime() + 5 * 3600e3).toISOString().slice(0, 10);
+const skips = (u, due) => P.inRanges(P.ranges(u), dueDay(due));
 async function audience(task) {
-  const q = { role: 'student', group_name: task.group_name, status: { $ne: 'blocked' } };
+  const q = { role: 'student', group_name: task.group_name, status: P.ACTIVE };
   if (task.targets && task.targets.length) q._id = { $in: task.targets };
-  return User.find(q).select('full_name uid program').sort({ full_name: 1 }).lean();
+  return (await User.find(q).select('full_name uid program status pause freezes').sort({ full_name: 1 }).lean()).filter((s) => !skips(s, task.due_at));
 }
 /** course/vocab: avtomatik bajarilganini tekshiradi va yozib qo'yadi */
 async function autoCheck(task, students) {
@@ -65,7 +69,7 @@ const list = wrap(async (req, res) => {
   }
   let kids = [];
   if (u.role === 'student') kids = [u];
-  else if (u.role === 'parent') kids = await User.find({ _id: { $in: u.children || [] }, role: 'student' }).select('full_name group_name').lean();
+  else if (u.role === 'parent') kids = await User.find({ _id: { $in: u.children || [] }, role: 'student' }).select('full_name group_name status pause freezes').lean();
   else return res.status(200).json({ tasks: [] });
   const out = [];
   for (const k of kids) {
@@ -73,6 +77,7 @@ const list = wrap(async (req, res) => {
     for (const t of tasks) {
       await autoCheck(t, [k]);
       const s = await TaskSub.findOne({ task: t._id, user: k._id }).select('status grade late submitted_at feedback auto_value').lean();
+      if (!s && skips(k, t.due_at)) continue;
       out.push({ ...taskView(t), child_id: String(k._id), child: k.full_name, state: subState(s, t), grade: s ? s.grade : null, late: s ? s.late : false, feedback: s ? s.feedback : '', auto_value: s ? s.auto_value : null });
     }
   }

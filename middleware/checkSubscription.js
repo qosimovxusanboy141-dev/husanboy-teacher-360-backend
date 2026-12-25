@@ -1,15 +1,16 @@
 const User = require('../models/User');
 const { graceEnd, accessEnd } = require('../lib/subscription');
+const P = require('../lib/pause');
 
 /**
  * Obuna holatini tekshiradi va kerak bo'lsa AVTOMATIK bloklaydi.
  * Qaytaradi: true  -> foydalanuvchi darslarga kira oladi
- *            false -> bloklangan (user.status 'blocked' qilib saqlangan)
+ *            false -> bloklangan (user.status 'blocked' qilib saqlangan) yoki o'qishi to'xtatilgan (frozen, archived)
  *
  * Blokdan chiqarish bu yerda HECH QACHON bo'lmaydi — faqat Admin (adminController.unblockStudent).
  */
 async function evaluateSubscription(user) {
-  if (user.status === 'blocked') return false;
+  if (P.OFF.includes(user.status)) return false; // yopilgan, muzlatilgan yoki arxivda
 
   // Muddat tugagach 5 kun to'lov muddati (grace) — shu vaqt ichida dars ochiq. Undan keyin blok.
   const end = accessEnd(user);
@@ -23,6 +24,9 @@ async function evaluateSubscription(user) {
 }
 
 function blockedBody(user) {
+  if (P.isPaused(user)) {
+    return { message: user.status === 'frozen' ? "O'qish vaqtincha to'xtatilgan. Markazga murojaat qiling." : "O'qish to'xtatilgan. Davom etish uchun markazga murojaat qiling.", blocked: true, paused: user.status, pause: P.view(user) };
+  }
   return {
     message: "Obunangiz faol emas. Iltimos, administrator bilan bog'laning.",
     blocked: true,

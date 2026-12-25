@@ -1,0 +1,15 @@
+const express = require('express');
+const { protect, allow } = require('../middleware/auth');
+const c = require('../controllers/mockController');
+const r = express.Router();
+r.use(protect);
+r.get('/', c.list);
+r.post('/sessions', allow('admin', 'teacher'), c.setSession);
+r.delete('/sessions/:id', allow('admin', 'teacher'), c.delSession);
+r.post('/submit', c.submit);
+r.post('/audio', c.putAudio);
+r.get('/audio/:user/:week/:k', c.getAudio);
+r.get('/results/:id', c.one);
+r.post('/results/:id/grade', allow('admin', 'teacher'), c.grade);
+r.post('/mic/:id', allow('admin', 'teacher', 'parent'), c.mic);
+module.exports = r;

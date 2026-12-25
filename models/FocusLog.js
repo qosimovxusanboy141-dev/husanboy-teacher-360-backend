@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 const appUsageSchema = new mongoose.Schema(
   {
@@ -33,4 +34,5 @@ const focusLogSchema = new mongoose.Schema(
 focusLogSchema.index({ user: 1, date: 1 }, { unique: true });
 focusLogSchema.index({ date: 1 });
 
+focusLogSchema.plugin(tenant);
 module.exports = mongoose.model('FocusLog', focusLogSchema);

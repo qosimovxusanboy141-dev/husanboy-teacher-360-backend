@@ -64,8 +64,14 @@ test("muhlat: darslar ochiq, keyingi to'lov asl muddatdan; muzlatish va tuzatish
   assert.equal(p.data.row.paid_until, D.addDays(today, 19)); assert.equal(p.data.row.extension_until, null);
   const c = await P(id, 'cancel', {}, adm2);
   assert.equal(c.status, 200); assert.equal(c.data.row.paid_until, D.addDays(today, -11)); assert.equal(c.data.row.extension_until, D.addDays(today, 5));
+  // eski ilovadagi «Muzlatish»: endi rostdan muzlaydi — darslar yopiladi, muddat qaytgan kuni suriladi (batafsil: pause.test.js)
+  assert.equal((await P(id, 'freeze', { days: 5, reason: 'kasal' })).status, 400); // 7 kundan qisqasi yo'q
   const f = await P(id, 'freeze', { days: 7, reason: 'kasal' });
-  assert.equal(f.data.row.paid_until, D.addDays(today, -4));
+  assert.equal(f.status, 200); assert.equal(f.data.row.paused, 'frozen'); assert.equal(f.data.row.pause.until, D.addDays(today, 7));
+  assert.equal(f.data.row.paid_until, D.addDays(today, -11)); // hali surilmagan
+  assert.ok(['paid', 'soon', 'extended', 'late', 'blocked'].includes(f.data.row.status)); // eski ilova biladigan holat
+  assert.equal((await P(id, 'pay', { days: 30, amount: 300000 }, adm2)).status, 409); // avval «Qaytdi»
+  assert.equal((await t.call('GET', '/api/student/course', { token: s.token })).status, 403);
 });
 
 test("oy yopilishi: snapshot saqlanadi, keyingi o'zgarishlar eski hisobotni o'zgartirmaydi; Excel; sozlamalar", async () => {

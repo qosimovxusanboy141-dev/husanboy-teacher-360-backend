@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 
 /** O'quvchilar o'rtasidagi shaxsiy xabarlar. */
 const schema = new mongoose.Schema(
@@ -12,4 +13,5 @@ const schema = new mongoose.Schema(
 schema.index({ from: 1, to: 1, createdAt: 1 });
 schema.index({ to: 1, createdAt: -1 });
 
+schema.plugin(tenant);
 module.exports = mongoose.model('Message', schema);

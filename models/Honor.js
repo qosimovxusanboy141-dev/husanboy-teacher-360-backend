@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /**
  * Unvon: Kun qahramoni, Guruh yulduzi, Seriya ustasi, Hafta qahramoni, Oy chempioni, Tez o'sgan, Ustoz tanlovi, Qahramonlar zali.
  * Har kuni 21:00 da server o'zi hisoblaydi; unvon `until` gacha (keyingi hisobgacha) ko'rinadi.
@@ -17,8 +18,11 @@ const schema = new mongoose.Schema({
   by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   by_name: { type: String, default: '' },
   revoked: { type: Boolean, default: false },
+  auto_key: { type: String }, // tizim bergan unvon: 'tur|dastur|davr|guruh' — bir markazda bir marta; ustoz bergan unvonda bo'lmaydi
 }, { timestamps: true });
-schema.index({ kind: 1, track: 1, period: 1, group_name: 1 }, { unique: true, partialFilterExpression: { kind: { $ne: 'teacher_choice' } } });
+schema.index({ org: 1, auto_key: 1 }, { unique: true, partialFilterExpression: { auto_key: { $type: 'string' } } });
+schema.index({ kind: 1, track: 1, period: 1, group_name: 1 });
 schema.index({ until: -1 });
 schema.index({ user: 1, createdAt: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('Honor', schema);

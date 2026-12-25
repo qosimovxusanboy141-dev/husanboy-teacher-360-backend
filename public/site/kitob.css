@@ -1,0 +1,34 @@
+/* Kitobdagi QR sahifasi (/kitob): telefon uchun, forma birinchi ekranda */
+.kq{position:relative;overflow:hidden;background:linear-gradient(180deg,#A9DEF5 0,#D3F0FA 45%,#EFFAF4 80%)}
+.kq-fon{position:absolute;inset:0;pointer-events:none}
+.kq-fon svg{position:absolute;left:0;bottom:-1px;width:100%;height:clamp(150px,24vw,280px)}
+.kq-fon .bu{position:absolute}
+.kq-i{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:clamp(28px,6vw,80px);align-items:center;padding-top:clamp(36px,6vw,72px);padding-bottom:clamp(90px,10vw,140px);min-height:calc(100vh - 72px)}
+.kq-soz h1{font-size:clamp(32px,4.8vw,60px);line-height:1.05}
+.kq-soz p{margin-top:16px;font-size:clamp(17px,1.6vw,20px);line-height:1.45;color:#1F3B5C;max-width:28em}
+.kq-robo{width:min(230px,40%);margin-bottom:10px;filter:drop-shadow(0 14px 18px rgba(11,42,74,.18))}
+.kq-soz .kq-narx{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;margin-top:22px;color:var(--siyoh)}
+.kq-narx span{flex-basis:100%;font-weight:700}
+.kq-narx b{font:800 clamp(38px,5vw,56px)/1.05 "Bricolage Grotesque",Nunito,sans-serif;letter-spacing:-.02em;color:var(--yashil)}
+.kq-narx s{font-size:20px;color:var(--kul)}
+.kq-quti{background:#fff;border-radius:28px;box-shadow:0 24px 60px rgba(11,42,74,.18);min-height:120px}
+.kq-quti h2{font-size:27px;outline:0}
+.kq-izoh{margin-top:8px;color:var(--kul);font-size:16px;line-height:1.45}
+.kq-mayda{margin-top:12px;color:var(--kul);font-size:14px;line-height:1.45}
+.kq-ok{padding:26px 24px 24px}
+.kq-ok>img{display:block;width:130px;margin:0 auto 6px}
+.kq-ok>img+h2{text-align:center}
+.kq-ok ol{margin:16px 0 22px;padding-left:1.3em;font-size:17px;line-height:1.45}
+.kq-ok li{margin-top:10px;padding-left:4px}.kq-ok li::marker{font-weight:700;color:var(--yashil)}
+.kq-ok li b{white-space:nowrap}
+.kq-ok .t{width:100%}.kq-ok .t+.t{margin-top:10px}.kq-izoh+.t{margin-top:20px}
+.kq-boshqa{display:block;width:100%;min-height:48px;margin-top:6px;border:0;background:none;color:var(--yashil);font:700 16px/1.2 Nunito,sans-serif;cursor:pointer}
+.kq+.past{margin-top:0;border-top:0}
+@media (max-width:860px){
+  .kq-i{grid-template-columns:minmax(0,1fr);gap:20px;padding-top:22px;align-items:start}
+  .kq-soz{display:grid;grid-template-columns:minmax(0,1fr) 104px;column-gap:10px;align-items:center}
+  .kq-robo{grid-column:2;grid-row:1;width:104px;margin:0}
+  .kq-soz h1{grid-column:1;grid-row:1;font-size:clamp(27px,7.6vw,40px)}
+  .kq-soz p{grid-column:1/-1;margin-top:10px}.kq-soz .kq-narx{margin-top:12px}
+  .kq-fon .b1{left:auto;right:-20px;top:38%;width:120px}
+}

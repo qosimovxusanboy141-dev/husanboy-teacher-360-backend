@@ -4,14 +4,29 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { evaluateSubscription } = require('../middleware/checkSubscription');
 const { subscriptionInfo } = require('../lib/subscription');
+const Pause = require('../lib/pause');
+const O = require('../lib/org');
 const { LEVELS } = require('../config/curriculum');
 const { LEVEL_START } = require('../lib/migrate360');
 
 // Guruhlar bazada (lib/groups). Bu nom eski importlar buzilmasligi uchun qoldirilgan.
 const { DEFAULT_GROUPS: GROUPS } = require('../lib/groups');
+const { getOrg, orgView } = require('../lib/platform');
 
 const generateToken = (userId) =>
   jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: '30d' });
+
+/** O'quvchining to'xtatish holati. Eski ilova frozen/archived ni bilmaydi: unga status 'blocked' bo'lib boradi. */
+function pauseFields(u) {
+  if (u.role !== 'student') return {};
+  const last = [...(u.freezes || [])].reverse().find((f) => f.start && f.end && f.end > f.start);
+  return {
+    // stopped — «to'xtagan joyingiz» ekrani uchun: kun (Kids kursida yo'q) va reytingdagi ball
+    ...(Pause.isPaused(u) ? { status: 'blocked', paused: u.status, stopped: { day: u.program === 'kids' ? null : u.course_day || u.current_day || 1, points: (u.course_points || 0) + (u.xp || 0) + (u.ball || 0) } } : {}),
+    ...(u.pause && u.pause.from ? { pause: Pause.view(u, { pay: true }) } : {}),
+    ...(last ? { last_pause: { from: last.start, to: last.end } } : {}), // kursdagi ketma-ket kunlar uzilmasligi uchun
+  };
+}
 
 /** Ilova kutadigan, parolsiz foydalanuvchi ko'rinishi */
 function publicUser(u) {
@@ -30,13 +45,18 @@ function publicUser(u) {
     current_day: u.current_day,
     program: u.program || 'main',
     kids_start: u.kids_start || 1,
+    ...(u.owner && u.role === 'admin' ? { owner: true } : {}), // bosh panel tugmasi faqat egasiga chiqadi
     status: u.status,
     subscription_end_date: u.subscription_end_date,
     // paid | grace (5 kun to'lov muddati) | blocked; ilova ogohlantirish uchun ishlatadi
     subscription: subscriptionInfo(u),
     server_time: new Date().toISOString(), // ilova telefon soatini orqaga surishni aniqlashi uchun
+    ...pauseFields(u),
   };
 }
+
+/** publicUser + markazi (nomi; rahbarga joy va muddat ham). Kirish va /me javoblari uchun. */
+const fullUser = async (u) => ({ ...publicUser(u), org: await orgView(u).catch(() => null) });
 
 /**
  * POST /api/auth/register  { full_name, password, level?, group_name? }
@@ -113,26 +133,33 @@ const login = async (req, res) => {
     if ((!raw && !phone) || !password) {
       return res.status(400).json({ message: 'ID raqam (yoki telefon) va parolni kiriting' });
     }
-    let user = null;
-    const idm = raw.replace(/\s/g, '').match(/^#?(\d{6,7})$/);
-    if (phone) user = await User.findOne({ phone });
-    else if (idm) user = await User.findOne({ uid: Number(idm[1]) });
-    else if (User.normPhone(raw)) user = await User.findOne({ phone: User.normPhone(raw) });
-    else {
-      const same = await User.find({ name_key: User.nameKey(raw) }).limit(2);
-      if (same.length > 1) return res.status(409).json({ message: "Bu ism bilan bir nechta hisob bor. ID raqamingiz bilan kiring." });
-      user = same[0] || null;
-    }
-    const ok = user && (await bcrypt.compare(password, user.password_hash));
-    if (!ok) return res.status(401).json({ message: "ID (yoki telefon) yoki parol noto'g'ri" });
-
-    if (user.role === 'student') await evaluateSubscription(user);
-
-    if (user.role === 'admin' || user.role === 'administrator') {
-      // Paroldan keyin PIN bosqichi: token PIN tasdiqlanmaguncha faqat PIN yo'llarida ishlaydi
-      return res.status(200).json({ token: jwt.sign({ id: user._id, pin: false }, process.env.JWT_SECRET, { expiresIn: '1h' }), user: publicUser(user), pin_required: true, pin_set: !!user.pin_hash });
-    }
-    return res.status(200).json({ token: generateToken(user._id), user: publicUser(user) });
+    // Qaysi markazdan ekani hali noma'lum: hamma markazdan qidiriladi. Bir telefon ikki markazda bo'lishi mumkin.
+    const { user, code, body } = await O.all(async () => {
+      const idm = raw.replace(/\s/g, '').match(/^#?(\d{6,7})$/), ph = phone || User.normPhone(raw);
+      let list;
+      if (!phone && idm) list = await User.find({ uid: Number(idm[1]) }).limit(1);
+      else if (ph) list = await User.find({ phone: ph }).sort({ createdAt: 1 }).limit(10);
+      else {
+        list = await User.find({ name_key: User.nameKey(raw) }).limit(2);
+        if (list.length > 1) return { code: 409, body: { message: "Bu ism bilan bir nechta hisob bor. ID raqamingiz bilan kiring." } };
+      }
+      const ok = [];
+      for (const u of list) if (await bcrypt.compare(password, u.password_hash)) ok.push(u);
+      const pick = req.body.pick ? ok.find((u) => String(u._id) === String(req.body.pick)) : ok.length === 1 ? ok[0] : null;
+      if (pick) return { user: pick };
+      if (!ok.length) return { code: 401, body: { message: "ID (yoki telefon) yoki parol noto'g'ri" } };
+      const names = await Promise.all(ok.map((u) => getOrg(O.orgOf(u))));
+      return { code: 409, body: { message: 'Bu telefon bir nechta markazda bor. Birini tanlang yoki ID raqamingiz bilan kiring.', choose: ok.map((u, i) => ({ id: u._id, full_name: u.full_name, role: u.role, org: (names[i] && names[i].name) || 'Husanboy Teacher' })) } };
+    });
+    if (!user) return res.status(code).json(body);
+    return await O.run(O.orgOf(user), async () => {
+      if (user.role === 'student') await evaluateSubscription(user);
+      if (user.role === 'admin' || user.role === 'administrator') {
+        // Paroldan keyin PIN bosqichi: token PIN tasdiqlanmaguncha faqat PIN yo'llarida ishlaydi
+        return res.status(200).json({ token: jwt.sign({ id: user._id, pin: false }, process.env.JWT_SECRET, { expiresIn: '1h' }), user: await fullUser(user), pin_required: true, pin_set: !!user.pin_hash });
+      }
+      return res.status(200).json({ token: generateToken(user._id), user: await fullUser(user) });
+    });
   } catch (error) {
     console.error('login xatosi:', error);
     res.status(500).json({ message: 'Server xatosi' });
@@ -159,78 +186,4 @@ const changePassword = async (req, res) => {
   }
 };
 
-// ==================== QR-KOD ORQALI KOMPYUTERDAN KIRISH ====================
-const QR_SESSIONS = new Map(); // code -> { status, createdAt, expiresAt, token?, user? }
-const QR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-function pruneQrSessions() {
-  const now = Date.now();
-  for (const [k, v] of QR_SESSIONS.entries()) {
-    if (v.expiresAt <= now) QR_SESSIONS.delete(k);
-  }
-  if (QR_SESSIONS.size > 500) {
-    const oldest = [...QR_SESSIONS.keys()].slice(0, QR_SESSIONS.size - 400);
-    oldest.forEach((k) => QR_SESSIONS.delete(k));
-  }
-}
-
-function makeQrCode() {
-  const bytes = crypto.randomBytes(6);
-  let out = '';
-  for (let i = 0; i < 6; i++) out += QR_ALPHABET[bytes[i] % QR_ALPHABET.length];
-  return out;
-}
-
-/** POST /api/auth/qr/create — kompyuter ekrani uchun 3 daqiqalik bir martalik QR-kod yaratadi */
-const qrCreate = async (_req, res) => {
-  pruneQrSessions();
-  let code = makeQrCode();
-  while (QR_SESSIONS.has(code)) code = makeQrCode();
-  const now = Date.now();
-  const expiresAt = now + 180 * 1000;
-  QR_SESSIONS.set(code, { status: 'pending', createdAt: now, expiresAt });
-  res.status(200).json({ code, qr_payload: `HTQR:${code}`, expires_in: 180 });
-};
-
-/** GET /api/auth/qr/status/:code — kompyuter har 2 soniyada tasdiqlanganini tekshiradi */
-const qrStatus = async (req, res) => {
-  pruneQrSessions();
-  const raw = String(req.params.code || '').replace(/^HTQR:/i, '').trim().toUpperCase();
-  const sess = QR_SESSIONS.get(raw);
-  if (!sess) return res.status(200).json({ status: 'expired' });
-  if (sess.status === 'approved' && sess.token && sess.user) {
-    QR_SESSIONS.delete(raw); // bir martalik — darhol o'chiriladi
-    return res.status(200).json({ status: 'approved', token: sess.token, user: sess.user });
-  }
-  return res.status(200).json({ status: 'pending', seconds_left: Math.max(0, Math.ceil((sess.expiresAt - Date.now()) / 1000)) });
-};
-
-/** POST /api/auth/qr/approve — telefondagi ilova (JWT bilan) kompyuter QR-kodini tasdiqlaydi */
-const qrApprove = async (req, res) => {
-  try {
-    pruneQrSessions();
-    const raw = String(req.body?.code || '').replace(/^HTQR:/i, '').trim().toUpperCase();
-    const sess = QR_SESSIONS.get(raw);
-    if (!sess || sess.status !== 'pending') {
-      return res.status(404).json({ message: 'QR-kod eskirgan yoki noto‘g‘ri. Kompyuterda yangilang.' });
-    }
-    const user = await User.findById(req.user._id);
-    if (!user) return res.status(404).json({ message: 'Foydalanuvchi topilmadi' });
-    if (user.role === 'student') {
-      const sub = await evaluateSubscription(user);
-      if (sub && sub.blocked) {
-        return res.status(403).json({ message: 'Hisobingiz bloklangan', blocked: true });
-      }
-    }
-    sess.status = 'approved';
-    // Telefonda PIN tasdiqlangan rahbar kompyuterni tasdiqlasa — kompyuter seansi ham PIN tasdiqlangan bo'ladi
-    sess.token = req.tokenClaims && req.tokenClaims.pin === true ? jwt.sign({ id: user._id, pin: true }, process.env.JWT_SECRET, { expiresIn: '30d' }) : generateToken(user._id);
-    sess.user = publicUser(user);
-    return res.status(200).json({ message: '✅ Kompyuterda kirish tasdiqlandi!' });
-  } catch (error) {
-    console.error('qrApprove xatosi:', error);
-    return res.status(500).json({ message: 'Server xatosi' });
-  }
-};
-
-module.exports = { changePassword, registerStudent, login, publicUser, GROUPS, qrCreate, qrStatus, qrApprove, trialFields };
+module.exports = { changePassword, registerStudent, login, publicUser, fullUser, GROUPS, trialFields };

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /** O'quvchining vazifa bo'yicha ishi va ustoz bahosi. (task, user) noyob. */
 const voice = new mongoose.Schema({ mime: String, data: Buffer, sec: Number }, { _id: false });
 const schema = new mongoose.Schema({
@@ -20,4 +21,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 schema.index({ task: 1, user: 1 }, { unique: true });
 schema.index({ user: 1, updatedAt: -1 });
+schema.plugin(tenant);
 module.exports = mongoose.model('TaskSub', schema);

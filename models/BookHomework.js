@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { tenant } = require('../lib/org');
 /** Kitob mashqlaridan uy vazifasi: ustoz guruhga beradi, o'quvchi ilovada ishlaydi, ilova tekshiradi. */
 const schema = new mongoose.Schema({
   group: { type: String, required: true },
@@ -14,4 +15,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 schema.index({ group: 1, createdAt: -1 });
 schema.index({ createdAt: 1 }, { expireAfterSeconds: 400 * 86400 });
+schema.plugin(tenant);
 module.exports = mongoose.model('BookHomework', schema);

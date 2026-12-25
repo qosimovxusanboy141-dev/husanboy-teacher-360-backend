@@ -29,11 +29,9 @@ function makeRouter(bot = buildBot(), env = process.env) {
     if (!env.CRON_SECRET || !same(req.query.key, env.CRON_SECRET)) return res.sendStatus(403);
     try {
       const out = await bot.runCheck();
-      out.rules = await require('../lib/eventRules').runRules({ force: true }).catch((e) => ({ error: e.message }));
-      out.reports = await require('../lib/reports').runReports().catch((e) => ({ error: e.message }));
-      out.shifts = await require('../controllers/shiftController').shiftTick().catch((e) => ({ error: e.message }));
-      out.live = await require('../controllers/liveController').liveTick().catch((e) => ({ error: e.message }));
-      out.tasks = await require('../controllers/taskController').taskTick().catch((e) => ({ error: e.message }));
+      // Bot faqat 1-markaz bilan ishlaydi; qolgan fon ishlari hamma markaz uchun (javobda 1-markazniki)
+      const { runJob } = require('../lib/ticks');
+      for (const k of ['rules', 'reports', 'shifts', 'live', 'tasks', 'mocks', 'orgs']) out[k] = await runJob(k, k === 'rules' ? { force: true } : undefined).then((r) => r.main).catch((e) => ({ error: e.message }));
       // kunlik avtomatik zaxira (BACKUP_CHAT_ID berilgan bo'lsa)
       if (env.BACKUP_CHAT_ID) {
         const mongoose = require('mongoose');

@@ -8,7 +8,8 @@
  */
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const MODELS = () => [...new Set([process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter(Boolean))]; // Google eski modelni o'chirsa, keyingisi ishlayveradi
+const goneModel = (e) => e && (e.status === 404 || /not found|no longer available|not supported for generateContent/i.test(String(e.message)));
 const MAX_AUDIO_BYTES = 1_500_000; // ~1.5 MB: bitta so'z/qisqa gap uchun yetarli
 const ALLOWED_MIME = /^audio\/(webm|ogg|mp4|mpeg|mp3|wav|x-wav|aac|m4a|x-m4a)(;.*)?$/i;
 
@@ -44,11 +45,11 @@ function textScore(target, heard) {
   return Math.max(0, Math.min(100, best));
 }
 
-function getModel() {
+function getModel(name) {
   if (!process.env.GEMINI_API_KEY) throw Object.assign(new Error('GEMINI_API_KEY sozlanmagan'), { status: 503 });
   const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
   return genAI.getGenerativeModel(
-    { model: process.env.GEMINI_MODEL || DEFAULT_MODEL, generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } },
+    { model: name, generationConfig: { responseMimeType: 'application/json' } }, // temperature yozilmaydi: yangi modellarda olib tashlangan
     process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : undefined
   );
 }
@@ -75,11 +76,11 @@ function validateAudio(base64, mime) {
 }
 
 async function assess({ word, uz, audioBase64, mimeType }) {
-  const model = getModel();
-  const result = await model.generateContent([
-    { inlineData: { mimeType: String(mimeType).split(';')[0], data: audioBase64.replace(/\s/g, '') } },
-    { text: prompt(word, uz) },
-  ]);
+  const parts = [{ inlineData: { mimeType: String(mimeType).split(';')[0], data: audioBase64.replace(/\s/g, '') } }, { text: prompt(word, uz) }], list = MODELS();
+  let result;
+  for (let i = 0; !result; i += 1) {
+    try { result = await getModel(list[i]).generateContent(parts); } catch (e) { if (i === list.length - 1 || !goneModel(e)) throw e; }
+  }
   const raw = result.response.text().replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
   let parsed;
   try { parsed = JSON.parse(raw); } catch { throw Object.assign(new Error("Gemini javobini o'qib bo'lmadi"), { status: 502 }); }

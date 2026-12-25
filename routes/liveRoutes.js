@@ -1,6 +1,6 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
-const { protect, allow } = require('../middleware/auth');
+const { protect, allow, ownerOnly } = require('../middleware/auth');
 const c = require('../controllers/liveController');
 const r = express.Router();
 const lim = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => String(req.user?._id || req.ip), validate: false, message: { message: "Juda tez-tez. Birozdan keyin urinib ko'ring." } });
@@ -9,8 +9,8 @@ r.use(protect);
 r.get('/', allow(...ALL), c.list);
 r.post('/', allow('teacher', 'admin', 'administrator'), lim, c.create);
 r.get('/parents', allow('teacher', 'admin', 'administrator'), c.parents);
-r.get('/meter', allow('admin'), c.getMeter);
-r.put('/meter', allow('admin'), c.setMeter);
+r.get('/meter', ownerOnly, c.getMeter); // trafik butun tizimniki: faqat egasiga
+r.put('/meter', ownerOnly, c.setMeter);
 r.get('/cam-ok/:childId', allow('parent'), c.camOk);
 r.post('/cam-ok/:childId', allow('parent'), c.camOk);
 r.post('/:id/start', allow('teacher', 'admin', 'administrator'), c.start);
@@ -23,6 +23,7 @@ r.post('/:id/hand', allow(...ALL), lim, c.hand);
 r.post('/:id/moderate', allow('teacher', 'admin', 'administrator'), lim, c.moderate);
 r.post('/:id/media/session', allow(...ALL), lim, c.mediaSession);
 r.post('/:id/media/tracks', allow(...ALL), lim, c.mediaTracks);
+r.put('/:id/media/update', allow(...ALL), lim, c.mediaUpdate);
 r.put('/:id/media/renegotiate', allow(...ALL), lim, c.mediaRenegotiate);
 r.put('/:id/media/close', allow(...ALL), lim, c.mediaClose);
 r.post('/:id/usage', allow(...ALL), lim, c.usage);

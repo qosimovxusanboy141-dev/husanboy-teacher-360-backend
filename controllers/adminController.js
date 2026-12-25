@@ -14,6 +14,8 @@ const withTitles = (m) => ({ ...m, weak_topics: m.weak_topics.map((w) => ({ ...w
 const { TOTAL_DAYS: COURSE_DAYS } = require('../lib/course450');
 const { levelForDay: courseLevel } = require('../lib/course450');
 const DayScore = require('../models/DayScore');
+const P = require('../lib/pause');
+const { iso } = require('../lib/dayStatus');
 
 /** :id parametri Mongo _id yoki eski Supabase uuid (legacy_id) bo'lishi mumkin — ilova ikkinchisini biladi. */
 async function findStudent(idParam) {
@@ -37,7 +39,7 @@ async function applyCourseDay(student, day) {
 /** GET /api/admin/students?group=1-guruh */
 const listStudents = async (req, res) => {
   try {
-    const filter = { role: 'student' };
+    const filter = { role: 'student', status: { $ne: 'archived' } }; // arxivdagilar: GET /api/pause
     if (req.query.group) filter.group_name = String(req.query.group);
     const students = await User.find(filter).select('-password_hash').sort({ full_name: 1 });
     const kidsIds = students.filter((u) => u.program === 'kids').map((u) => u._id);
@@ -48,7 +50,7 @@ const listStudents = async (req, res) => {
         return {
           ...publicUser(u), course_day: u.course_day || 0, course_days_done: u.course_days_done || 0,
           course_points: u.course_points || 0, course_accuracy: u.course_accuracy ?? null,
-          course_last_date: u.course_last_date || '', level_label: courseLevel(day),
+          course_last_date: iso(u.course_last_date), level_label: courseLevel(day),
           kids: u.program === 'kids' ? (({ done = 0, day = u.kids_start || 1, updatedAt = null } = kidsMap.get(String(u._id)) || {}) => ({ done, day, synced_at: updatedAt, percent: Math.round((done / 200) * 100) }))() : null,
           course_percent: Math.round(((u.course_days_done || 0) / COURSE_DAYS) * 100),
         };
@@ -68,6 +70,7 @@ const unblockStudent = async (req, res) => {
   try {
     const student = await findStudent(req.params.id);
     if (!student) return res.status(404).json({ message: "O'quvchi topilmadi" });
+    if (P.isPaused(student)) return res.status(409).json({ message: student.status === 'frozen' ? "O'quvchi muzlatilgan. «Qaytdi» tugmasini bosing." : "O'quvchi arxivda. Arxivdan qaytaring." });
     const { accessEnd, graceEnd } = require('../lib/subscription');
     const end = accessEnd(student);
     if (!end || graceEnd(end, student) < new Date()) return res.status(409).json({ message: "Muddat tugagan. «To'lovlar» bo'limida to'lov yoki muhlat kiriting — o'quvchi o'zi ochiladi." });
@@ -95,23 +98,13 @@ const getStudentDetails = async (req, res) => {
   }
 };
 
-/** DELETE /api/admin/students/:id — ilovadagi "Chiqarish" tugmasi bilan birga (Supabase qatori ilovadan o'chiriladi). */
+/** DELETE /api/admin/students/:id — butunlay o'chirish (to'lovlari ham ketadi). Ketgan o'quvchi uchun odatda arxiv ishlatiladi. */
 const deleteStudent = async (req, res) => {
   try {
     const student = await findStudent(req.params.id);
     if (!student) return res.status(200).json({ message: "O'quvchi allaqachon o'chirilgan" });
     if (student.role !== 'student') return res.status(400).json({ message: "Adminni bu yerdan o'chirib bo'lmaydi" });
-    await Promise.all([
-      CourseState.deleteMany({ user: student._id }),
-      DayScore.deleteMany({ user: student._id }),
-      KidsState.deleteMany({ user: student._id }),
-      require('../models/ParentCode').deleteMany({ student: student._id }),
-      User.updateMany({ children: student._id }, { $pull: { children: student._id } }),
-      require('../models/Attendance').deleteMany({ user: student._id }),
-      require('../models/HomeworkSubmission').deleteMany({ user: student._id }),
-      require('../models/Message').deleteMany({ $or: [{ from: student._id }, { to: student._id }] }),
-    ]);
-    await User.deleteOne({ _id: student._id });
+    await require('./accountController').purgeUser(student);
     res.status(200).json({ message: "O'quvchi o'chirildi" });
   } catch (error) {
     console.error('deleteStudent xatosi:', error);
@@ -139,13 +132,14 @@ const studentCard = async (req, res) => {
 
     const cs = await CourseState.findOne({ user: student._id }).select('course_day days_done points accuracy week_points last_study_date state updatedAt override').lean();
     const csDays = cs && cs.state && cs.state.d ? Object.entries(cs.state.d).filter(([, v]) => v && v.c).map(([k, v]) => ({ day: Number(k) + 1, test: v.t == null ? null : v.t })).sort((x, y) => y.day - x.day).slice(0, 30) : [];
-    const course = cs ? { course_day: cs.course_day, days_done: cs.days_done, points: cs.points, accuracy: cs.accuracy, week_points: cs.week_points, last_study_date: cs.last_study_date, synced_at: cs.updatedAt, recent_days: csDays, override_pending: !!cs.override, mock: withTitles(mockSummary(cs.state)) } : null;
+    const course = cs ? { course_day: cs.course_day, days_done: cs.days_done, points: cs.points, accuracy: cs.accuracy, week_points: cs.week_points, last_study_date: iso(cs.last_study_date), synced_at: cs.updatedAt, recent_days: csDays, override_pending: !!cs.override, mock: withTitles(mockSummary(cs.state)) } : null;
     const ks = student.program === 'kids' ? await KidsState.findOne({ user: student._id }).select('done day updatedAt').lean() : null;
     const kids = student.program === 'kids' ? { done: ks ? ks.done : 0, day: ks ? ks.day : student.kids_start || 1, start: student.kids_start || 1, synced_at: ks ? ks.updatedAt : null } : null;
     res.status(200).json({
       course,
       kids,
       student: publicUser(student),
+      pauses: (student.freezes || []).filter((f) => f.start && f.end > f.start).slice(-10).reverse().map((f) => ({ start: f.start, end: f.end, days: f.days, reason: f.reason, counted: !!f.counted, archived: !!f.archived })),
       payments: student.payments,
       attendance: {
         present: attRows.filter((a) => a.status === 'present').length,
@@ -256,7 +250,7 @@ const adjustBonusBall = async (req, res) => {
       if (!s) return res.status(404).json({ message: "O'quvchi topilmadi" });
       targets = [s];
     } else {
-      targets = await User.find({ role: 'student', group_name: groupName });
+      targets = await User.find({ role: 'student', group_name: groupName, status: P.NOT_PAUSED });
       if (!targets.length) return res.status(404).json({ message: `"${groupName}" guruhida o‘quvchi topilmadi` });
     }
 

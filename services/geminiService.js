@@ -1,8 +1,7 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-// Model nomi .env orqali o'zgartiriladi. DIQQAT: 'gemini-1.5-flash' Google tomonidan o'chirilgan
-// (404 qaytaradi), shuning uchun default — hozirgi bepul Flash modeli.
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+// Model nomi .env orqali o'zgartiriladi (GEMINI_MODEL). 2.5-flash 2026-yil dekabrda o'chirilgan.
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
 function getModel() {
   if (!process.env.GEMINI_API_KEY) {
@@ -11,7 +10,7 @@ function getModel() {
   const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
   return genAI.getGenerativeModel({
     model: process.env.GEMINI_MODEL || DEFAULT_MODEL,
-    generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
+    generationConfig: { responseMimeType: 'application/json' },
   });
 }
 

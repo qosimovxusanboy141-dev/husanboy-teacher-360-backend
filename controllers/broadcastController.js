@@ -11,6 +11,7 @@
 const Broadcast = require('../models/Broadcast');
 const User = require('../models/User');
 const { emit } = require('../lib/events');
+const { ACTIVE } = require('../lib/pause');
 
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('bc xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
 const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
@@ -39,7 +40,7 @@ const send = wrap(async (req, res) => {
   const ids = new Set();
   let label = '';
   if (groups.length && roles.length) {
-    const studs = await User.find({ role: 'student', group_name: { $in: groups }, status: { $ne: 'blocked' } }).select('_id').lean();
+    const studs = await User.find({ role: 'student', group_name: { $in: groups }, status: ACTIVE }).select('_id').lean();
     if (roles.includes('student')) studs.forEach((s) => ids.add(String(s._id)));
     if (roles.includes('parent')) (await User.find({ role: 'parent', children: { $in: studs.map((s) => s._id) } }).select('_id').lean()).forEach((u) => ids.add(String(u._id)));
     label = `${groups.join(', ')} · ${roles.map((r) => RL[r]).join(' va ')}`;

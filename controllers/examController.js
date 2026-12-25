@@ -11,6 +11,7 @@ const path = require('path');
 const Exam = require('../models/Exam');
 const User = require('../models/User');
 const D = require('../lib/dayStatus');
+const P = require('../lib/pause');
 const { emit } = require('../lib/events');
 const C = require('../lib/answerCheck');
 
@@ -53,7 +54,7 @@ const create = wrap(async (req, res) => {
   const items = pickItems(b.level, from, to, n);
   if (items.length < 5) return res.status(400).json({ message: 'Bu oraliqda savol yetarli emas' });
   const ex = await Exam.create({ group: b.group, level: b.level, unit_from: from, unit_to: to, title: String(b.title || '').slice(0, 100) || `Nazorat imtihoni: ${b.level} Unit ${from}–${to}`, minutes, closes: new Date(`${closesDay}T23:59:00+05:00`), items, by: req.user._id, by_name: req.user.full_name || '' });
-  const studs = await User.find({ role: 'student', group_name: b.group, status: { $ne: 'blocked' } }).select('_id').lean();
+  const studs = await User.find({ role: 'student', group_name: b.group, status: P.ACTIVE }).select('_id').lean();
   const par = await User.find({ role: 'parent', children: { $in: studs.map((s) => s._id) } }).select('_id').lean();
   await emit({ type: 'exam', severity: 'warn', actor: req.user, group: b.group, to: [...studs, ...par].map((u) => u._id), title: `${b.group}: ${ex.title}`, body: `${items.length} ta savol, ${minutes} daqiqa. ${closesDay.slice(8, 10)}.${closesDay.slice(5, 7)} kuni 23:59 gacha topshirish kerak. O'tish bali: 80%.` });
   res.status(201).json({ ok: true, id: String(ex._id), n: items.length });
@@ -69,9 +70,10 @@ const list = wrap(async (req, res) => {
   if (u.role !== 'admin' && u.role !== 'teacher') return res.status(403).json({ message: "Ruxsat yo'q" });
   const q = u.role === 'admin' ? {} : { group: { $in: u.teacher_groups || [] } };
   const rows = await Exam.find(q).select('-items').sort({ createdAt: -1 }).limit(30).lean();
-  const studs = await User.find({ role: 'student', group_name: { $in: [...new Set(rows.map((e) => e.group))] }, status: { $ne: 'blocked' } }).select('full_name group_name').lean();
+  const studs = await User.find({ role: 'student', group_name: { $in: [...new Set(rows.map((e) => e.group))] }, status: P.ACTIVE }).select('full_name group_name status pause freezes').lean();
   res.status(200).json({ exams: rows.map((e) => {
-    const gs = studs.filter((s) => s.group_name === e.group), done = (e.attempts || []).filter((a) => a.finished);
+    const done = (e.attempts || []).filter((a) => a.finished), closes = D.tashkentNow(new Date(e.closes)).date;
+    const gs = studs.filter((s) => s.group_name === e.group && (done.some((a) => String(a.user) === String(s._id)) || !P.inRanges(P.ranges(s), closes)));
     return { id: String(e._id), group: e.group, title: e.title, level: e.level, minutes: e.minutes, closes: e.closes, open: now < e.closes, by: e.by_name, total: gs.length, done: done.length, passed: done.filter((a) => a.passed).length,
       avg: done.length ? Math.round(done.reduce((s, a) => s + a.pct, 0) / done.length) : null,
       results: done.map((a) => ({ name: (gs.find((s) => String(s._id) === String(a.user)) || {}).full_name || '—', pct: a.pct, correct: a.correct, total: a.total, passed: a.passed, late: a.late })).sort((x, y) => y.pct - x.pct),

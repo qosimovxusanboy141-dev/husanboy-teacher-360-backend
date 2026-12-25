@@ -14,6 +14,8 @@ const Message = require('../models/Message');
 const { dateKey } = require('../services/gameService');
 const { subscriptionInfo } = require('../lib/subscription');
 const { TOTAL_DAYS } = require('../lib/course450');
+const P = require('../lib/pause');
+const { isSolo, publicName, publicPhoto } = require('../lib/publicName');
 
 const isId = (v) => mongoose.isValidObjectId(v);
 const isAdmin = (req) => req.user.role === 'admin';
@@ -33,13 +35,13 @@ async function subtractBall(userId, n) {
 /* ---------------- o'quvchilar ro'yxati ---------------- */
 const roster = async (req, res) => {
   try {
-    const rows = await User.find({ role: 'student' })
+    const rows = await User.find({ role: 'student', status: P.NOT_PAUSED })
       .select('full_name group_name avatar ball xp current_day level status createdAt placement_pending course_points course_days_done program kids_start')
       .lean();
     const admin = isAdmin(req);
     // Ko'rsatiladigan "ball" = o'yin tizimidagi XP + uy vazifasi bali (reyting va podium shunga qaraydi)
     const list = rows.map((u) => ({
-      id: String(u._id), full_name: u.full_name, group_name: u.group_name, avatar: u.avatar,
+      id: String(u._id), full_name: publicName(u.full_name, String(u._id) === String(req.user._id)), group_name: u.group_name, avatar: publicPhoto(u.avatar, String(u._id) === String(req.user._id)),
       ball: (u.course_points || 0) + (u.xp || 0) + (u.ball || 0), xp: u.xp || 0, course_points: u.course_points || 0, course_days_done: u.course_days_done || 0, homework_ball: u.ball || 0,
       current_day: u.current_day, level: u.level, created_at: u.createdAt,
       program: u.program || 'main', kids_start: u.kids_start || 1,
@@ -59,7 +61,7 @@ const roster = async (req, res) => {
 const resultsTable = async (req, res) => {
   try {
     const admin = isAdmin(req);
-    const users = await User.find({ role: 'student' })
+    const users = await User.find({ role: 'student', status: P.NOT_PAUSED })
       .select('full_name group_name avatar xp ball current_day level status subscription_end_date extension_until on_trial createdAt course_day course_days_done course_points course_accuracy').lean();
     const ids = users.map((u) => u._id);
     const since = dateKey(new Date(Date.now() - 30 * 86400000));
@@ -73,13 +75,16 @@ const resultsTable = async (req, res) => {
     const rows = users.map((u) => {
       const k = String(u._id); const t = attMap.get(k);
       const row = {
-        id: k, full_name: u.full_name, group_name: u.group_name || '', avatar: u.avatar, level: u.level, current_day: u.current_day,
+        id: k, full_name: publicName(u.full_name, k === String(req.user._id)), group_name: u.group_name || '', avatar: publicPhoto(u.avatar, k === String(req.user._id)), level: u.level, current_day: u.current_day,
         course_day: u.course_day || 0, course_days_done: u.course_days_done || 0,
         course_percent: Math.round(((u.course_days_done || 0) / TOTAL_DAYS) * 100),
         accuracy: u.course_accuracy ?? null,
         attendance: t && t.t ? Math.round((t.p / t.t) * 100) : null,
         ball: (u.course_points || 0) + (u.xp || 0) + (u.ball || 0),
       };
+      // Maxfiylik: davomat va aniqlik — rahbar, ustoz (o'z guruhi) va o'quvchining o'zida; boshqalarga faqat reyting (kun, foiz, ball)
+      const see = admin || k === String(req.user._id) || (isTeacher(req) && myGroups(req).includes(u.group_name));
+      if (!see) { row.attendance = null; row.accuracy = null; }
       if (admin) { const sub = subscriptionInfo(u); row.payment = { state: sub.state, days_left: sub.days_left, grace_days_left: sub.grace_days_left, end_date: sub.end_date }; }
       return row;
     });
@@ -107,7 +112,7 @@ const getAttendance = async (req, res) => {
     } else if (isTeacher(req)) {
       users = await User.find({ role: 'student', group_name: { $in: myGroups(req) } }).select('_id').lean();
     } else {
-      users = await User.find({ role: 'student', group_name: req.user.group_name }).select('_id').lean();
+      users = [{ _id: req.user._id }]; // o'quvchi faqat O'Z davomatini oladi
     }
     const rows = await Attendance.find({ user: { $in: users.map((u) => u._id) }, date: { $gte: since } }).lean();
     res.status(200).json({ attendance: rows.map((r) => ({ student_id: String(r.user), lesson_date: r.date, status: r.status })) });
@@ -123,6 +128,9 @@ const markAttendance = async (req, res) => {
     const stu = await User.findOne({ _id: student_id, role: 'student' }).select('_id group_name full_name').lean();
     if (!stu) return res.status(404).json({ message: "O'quvchi topilmadi" });
     if (!canMark(req, stu.group_name)) return res.status(403).json({ message: "Bu o'quvchi sizning guruhingizda emas" });
+    const pz = await P.onMark(stu._id, date, status, req.user); // muzlatilgan bola darsga kelsa — ochiladi
+    if (pz.error) return res.status(409).json({ message: pz.error });
+    if (pz.frozen) { await Attendance.deleteOne({ user: student_id, date }); await attendanceEvent(stu, date, 'clear', req.user); return res.status(200).json({ ok: true, frozen: true }); }
     if (status === 'clear') await Attendance.deleteOne({ user: student_id, date });
     else await Attendance.updateOne({ user: student_id, date }, { $set: { status, by: req.user._id } }, { upsert: true });
     await attendanceEvent(stu, date, status, req.user);
@@ -146,6 +154,9 @@ const markAttendanceBulk = async (req, res) => {
     for (const m of marks) {
       if (m && allowed && !allowed.has(String(m.student_id))) continue;
       if (!m || !isId(m.student_id) || !/^\d{4}-\d{2}-\d{2}$/.test(String(m.date)) || !['present', 'absent', 'late', 'excused', 'clear'].includes(m.status)) continue;
+      const pz = await P.onMark(m.student_id, m.date, m.status, req.user);
+      if (pz.error) continue;
+      if (pz.frozen) m.status = 'clear'; // belgi olib tashlandi, muzlatish tiklandi
       ok.push(m);
       ops.push(m.status === 'clear'
         ? { deleteOne: { filter: { user: m.student_id, date: m.date } } }
@@ -165,8 +176,9 @@ const markAttendanceBulk = async (req, res) => {
 async function settleOverdue() {
   const due = await Homework.find({ ends_at: { $lt: new Date() }, settled_at: { $exists: false } }).limit(50).lean();
   for (const hw of due) {
-    const students = await User.find({ role: 'student', group_name: hw.group_name }).select('_id').lean();
+    const students = await User.find({ role: 'student', group_name: hw.group_name, status: P.NOT_PAUSED }).select('_id status pause freezes').lean(), day = dateKey(new Date(hw.ends_at));
     for (const s of students) {
+      if (P.inRanges(P.ranges(s), day)) continue; // muddati muzlatilgan kunga tushgan: jarima yo'q
       try {
         await HomeworkSubmission.create({ homework: hw._id, user: s._id, submitted: false, on_time: false });
       } catch (e) {
@@ -270,6 +282,7 @@ const listMessages = async (req, res) => {
 
 const sendMessage = async (req, res) => {
   try {
+    if (isSolo()) return res.status(403).json({ message: 'Yozishma faqat guruhdoshlar uchun' }); // begona bolalar bir-biriga yozmaydi
     const to = req.body?.to; const body = String(req.body?.body || '').trim();
     if (!isId(to) || !body) return res.status(400).json({ message: 'Xabar bo\'sh yoki qabul qiluvchi noto\'g\'ri' });
     if (body.length > 2000) return res.status(400).json({ message: 'Xabar juda uzun' });

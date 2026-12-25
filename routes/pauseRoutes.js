@@ -1,0 +1,15 @@
+const express = require('express');
+const { protect, adminOnly } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
+const c = require('../controllers/pauseController');
+const r = express.Router();
+const d = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || '')) ? `${x.slice(8, 10)}.${x.slice(5, 7)}` : '');
+r.use(protect, adminOnly);
+r.get('/', c.list);
+r.get('/:id', c.get);
+r.post('/:id/freeze', audit('student', "O'quvchi muzlatildi", { note: (q) => `${d(q.body.from) ? `${d(q.body.from)} dan, ` : ''}qaytishi ${d(q.body.until) || "noma'lum"} · ${String(q.body.reason || '').slice(0, 140)}` }), c.freeze);
+r.post('/:id/back', audit('student', 'Muzlatish ochildi', { note: () => '' }), c.back);
+r.post('/:id/keep', c.keep);
+r.post('/:id/archive', audit('student', "O'quvchi arxivga o'tkazildi", { note: (q) => String(q.body.reason || '').slice(0, 140) }), c.archive);
+r.post('/:id/restore', audit('student', "O'quvchi arxivdan qaytarildi", { note: () => '' }), c.restore);
+module.exports = r;

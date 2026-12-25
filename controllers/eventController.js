@@ -10,7 +10,7 @@ const { runRules } = require('../lib/eventRules');
 
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('events xatosi:', e); res.status(500).json({ message: 'Server xatosi' }); } };
 const isId = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
-const scope = (req) => (req.user.role === 'admin' ? {} : { to: req.user._id });
+const scope = (req) => (req.user.role === 'admin' ? { twin: { $ne: true } } : { to: req.user._id });
 
 function shape(e, me) {
   return { id: String(e._id), type: e.type, severity: e.severity, title: e.title, body: e.body, student_id: e.student ? String(e.student) : null, student_name: e.student_name, group: e.group, actor_name: e.actor_name, data: e.data, created_at: e.updatedAt || e.createdAt, read: (e.read_by || []).some((x) => String(x) === String(me)) };
