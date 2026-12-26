@@ -9,6 +9,7 @@
  * Belgilar ixcham: m[<o'quvchi>] = [[sana, 'p'|'l'|'a'|'e', {qo'shimcha}?], ...] — telefon xotirasini to'ldirmasligi uchun.
  */
 const User = require('../models/User');
+const { parentPhones, phonesOf } = require('../lib/contactPhones');
 const Attendance = require('../models/Attendance');
 const BookScore = require('../models/BookScore');
 const D = require('../lib/dayStatus');
@@ -40,7 +41,7 @@ async function pickGroup(req) {
 }
 const anchor = (req, today) => (D.validDate(req.query.date) ? String(req.query.date) : today);
 const SEL = 'full_name uid avatar course_day current_day program kids_start status pause freezes';
-const studentsOf = (group, status = P.ACTIVE) => User.find({ role: 'student', group_name: group, status }).select(SEL).sort({ full_name: 1 }).lean();
+const studentsOf = (group, status = P.ACTIVE) => User.find({ role: 'student', group_name: group, status }).select(`${SEL} phone contact_phone parent_contact`).sort({ full_name: 1 }).lean();
 
 /** Ustunlar: dars kunlari va jadvaldan tashqari, lekin belgilangan kunlar */
 function columns(g, from, to, marks) {
@@ -80,7 +81,8 @@ const table = wrap(async (req, res) => {
   }
   const lo = min(from, mFrom), hi = max(to, mTo), fz = {};
   for (const s of [...students, ...frozen]) { const r = P.ranges(s).filter(([a, b]) => a <= hi && (b === null || b > lo)); if (r.length) fz[String(s._id)] = r; }
-  const one = (s) => ({ id: String(s._id), uid: s.uid || null, full_name: s.full_name, avatar: s.avatar || '', book: last.get(String(s._id)) || null, book_month: books.get(String(s._id)) ?? null });
+  const parents = await parentPhones(ids);
+  const one = (s) => ({ ...phonesOf(s, parents), id: String(s._id), uid: s.uid || null, full_name: s.full_name, avatar: s.avatar || '', book: last.get(String(s._id)) || null, book_month: books.get(String(s._id)) ?? null });
   res.status(200).json({
     groups: names, group: g.name, today, date, mode, month: date.slice(0, 7), from, to, lesson_days: D.cleanLessonDays(g.lesson_days) || D.DEFAULT_LESSON_DAYS, ...columns(g, from, to, att.filter((a) => a.date >= from && a.date <= to)),
     min_edit: isAdmin(req) ? null : D.addDays(today, -7), ...info, m,

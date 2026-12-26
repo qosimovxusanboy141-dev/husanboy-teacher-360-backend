@@ -7,6 +7,7 @@ r.get('/', c.list);
 r.post('/sessions', allow('admin', 'teacher'), c.setSession);
 r.delete('/sessions/:id', allow('admin', 'teacher'), c.delSession);
 r.post('/submit', c.submit);
+r.post('/speaking', c.speaking);
 r.post('/audio', c.putAudio);
 r.get('/audio/:user/:week/:k', c.getAudio);
 r.get('/results/:id', c.one);

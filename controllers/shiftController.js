@@ -89,23 +89,26 @@ const act = (step) => wrap(async (req, res) => {
     s.ended_at = now;
   }
   await s.save();
-  if (step === 'start') {
-    const studs = await parentsOfGroup(group);
-    for (const st of studs) await emit({ type: 'lesson_start', key: `les:start:${group}:${date}:${st._id}`, student: st, notify: ['parents'], title: `${st.full_name}: ${group} darsi boshlandi`, body: lesson.substitute ? `Bugun darsni ${req.user.full_name} ustoz o'tmoqda.` : '' });
-  }
+  // Xabarlar hamma ota-onaga birdaniga yoziladi: bittalab kutilsa tugma bir necha soniya qotib turardi (push baribir orqa fonda ketadi)
+  if (step === 'start') await startMessages(group, date, lesson.substitute ? `Bugun darsni ${req.user.full_name} ustoz o'tmoqda.` : '');
   if (step === 'end') await endMessages(s);
   res.status(200).json({ ok: true, shift: view(s.toObject()) });
 });
+
+async function startMessages(group, date, body) {
+  const studs = await parentsOfGroup(group);
+  await Promise.all(studs.map((st) => emit({ type: 'lesson_start', key: `les:start:${group}:${date}:${st._id}`, student: st, notify: ['parents'], title: `${st.full_name}: ${group} darsi boshlandi`, body })));
+}
 
 /** «Dars tugadi» — har ota-onaga farzandining bugungi holati bilan */
 async function endMessages(s) {
   const studs = await parentsOfGroup(s.group);
   const marks = new Map((await Attendance.find({ user: { $in: studs.map((x) => x._id) }, date: s.date }).select('user status late_min').lean()).map((a) => [String(a.user), a]));
-  for (const st of studs) {
+  await Promise.all(studs.map((st) => {
     const m = marks.get(String(st._id));
-    await emit({ type: 'lesson_end', key: `les:end:${s.group}:${s.date}:${st._id}`, student: st, notify: ['parents'], severity: m && m.status === 'absent' ? 'warn' : 'info',
+    return emit({ type: 'lesson_end', key: `les:end:${s.group}:${s.date}:${st._id}`, student: st, notify: ['parents'], severity: m && m.status === 'absent' ? 'warn' : 'info',
       title: `${st.full_name}: ${s.group} darsi tugadi`, body: m ? `Farzandingiz bugun ${ST_UZ[m.status]}${m.status === 'late' && m.late_min ? ` (${m.late_min} daqiqa)` : ''}.` : 'Davomat hali belgilanmagan.' });
-  }
+  }));
 }
 
 /** Kunlik ro'yxat (rahbar, administrator): rejadagi darslar + belgilar */

@@ -10,6 +10,11 @@ router.get('/me', protect, getMe);
 
 router.get('/progress', protect, getMyProgress);
 
+// Aloqa raqamlari — o'quvchining o'zi yozadi
+const contacts = require('../controllers/contactController');
+router.get('/contacts', protect, contacts.get);
+router.put('/contacts', protect, contacts.save);
+
 router.get('/leaderboard', protect, checkSubscription, getLeaderboard);
 
 const rateLimit = require('express-rate-limit');

@@ -14,6 +14,7 @@
  * Muzlatilgan o'quvchiga «Keldi» belgilansa — muzlatish ochiladi, rahbarga xabar boradi (lib/pause.js).
  */
 const User = require('../models/User');
+const { parentPhones, phonesOf } = require('../lib/contactPhones');
 const Attendance = require('../models/Attendance');
 const BookScore = require('../models/BookScore');
 const JournalLog = require('../models/JournalLog');
@@ -85,14 +86,15 @@ const view = wrap(async (req, res) => {
   const today = D.tashkentNow().date;
   const center = DATE_RE.test(String(req.query.center)) ? req.query.center : today;
   const dates = lessonDates(g, center);
-  const students = await User.find({ role: 'student', group_name: group, status: P.ACTIVE }).select('full_name uid avatar course_day current_day program kids_start').sort({ full_name: 1 }).lean();
+  const students = await User.find({ role: 'student', group_name: group, status: P.ACTIVE }).select('full_name uid avatar course_day current_day program kids_start phone contact_phone parent_contact').sort({ full_name: 1 }).lean();
   const { course_day, program, kids_day } = await classInfo(students);
   const ids = students.map((s) => s._id);
   const att = await Attendance.find({ user: { $in: ids }, date: { $in: dates } }).lean();
   const lastBook = await lastBooks(ids);
+  const parents = await parentPhones(ids);
   res.status(200).json({
     groups: names, group, today, center, dates, course_day, program, kids_day, min_edit: isAdmin(req) ? null : D.addDays(today, -7),
-    students: students.map((s) => ({ id: String(s._id), uid: s.uid || null, full_name: s.full_name, avatar: s.avatar || '', book: lastBook.get(String(s._id)) || null })),
+    students: students.map((s) => ({ id: String(s._id), uid: s.uid || null, full_name: s.full_name, avatar: s.avatar || '', book: lastBook.get(String(s._id)) || null, ...phonesOf(s, parents) })),
     marks: att.map((a) => ({ student_id: String(a.user), date: a.date, status: a.status, late_min: a.late_min, reason: a.reason, parent_state: a.parent_state, participation: a.participation, note: a.note })),
   });
 });

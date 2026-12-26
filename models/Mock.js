@@ -8,10 +8,11 @@ const session = new mongoose.Schema({
 }, { timestamps: true });
 session.index({ org: 1, group: 1, week: 1 }, { unique: true });
 session.index({ at: -1 });
-/** O'quvchining mock natijasi: bir haftaga bir marta. s — foizlar; W va S ustoz tasdig'idan keyin */
+/** O'quvchining mock natijasi: bir haftaga bir marta. s — foizlar; W avtomatik, S ustoz baholagandan keyin */
 const result = new mongoose.Schema({
   user: { type: O, ref: 'User', required: true }, week: { type: Number, required: true }, level: { type: String, required: true }, group: { type: String, default: null },
   answers: { type: mongoose.Schema.Types.Mixed, default: {} }, writing: { type: String, default: '' },
+  speaking: { type: mongoose.Schema.Types.Mixed, default: null }, // [{ k, text, conf }] telefonda matnga aylantirilgan javoblar
   s: { L: Number, R: Number, G: Number, W: Number, S: Number }, zaif: { type: [String], default: [] },
   marks: { type: mongoose.Schema.Types.Mixed, default: null }, status: { type: String, enum: ['sent', 'done'], default: 'sent' },
   avg: { type: Number, default: null }, graded_by: { type: O, ref: 'User', default: null }, graded_at: { type: Date, default: null },

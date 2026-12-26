@@ -21,6 +21,9 @@ const userSchema = new mongoose.Schema(
     uid: { type: Number, default: undefined }, // tizim beradigan ID raqam (100001…) — o'quvchining login'i
     // Telefon raqam (faqat raqamlar, masalan 998901234567) — login uchun; ism takrorlansa ham ishlaydi
     phone: { type: String, default: undefined },
+    // Aloqa uchun raqamlar (o'quvchi o'zi yozadi). Login emas: takrorlanishi mumkin (aka-uka, bitta oila)
+    contact_phone: { type: String, default: undefined },
+    parent_contact: { type: String, default: undefined },
     password_hash: { type: String, required: true },
     // admin = markaz rahbari (CEO). teacher — faqat teacher_groups dagi guruhlar. parent — faqat children.
     role: { type: String, enum: ['student', 'admin', 'teacher', 'parent', 'administrator'], default: 'student' },
